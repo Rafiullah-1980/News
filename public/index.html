@@ -1,0 +1,236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Khabar Hub</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Nastaliq+Urdu:wght@400;600&family=Source+Serif+4:wght@600;700&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#14201a;--mute:#5d6b63;--bg:#f5f8f6;--panel:#fff;--rule:#cfd9d3;--green:#0b5d3b;--red:#c8102e;--adbg:#eef3ef}
+@media(prefers-color-scheme:dark){:root{--ink:#e8efe9;--mute:#9db0a4;--bg:#0f1713;--panel:#16211b;--rule:#2b3a31;--green:#4cc38a;--red:#ff6b81;--adbg:#1b2921}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+body.ur{font-family:'Noto Nastaliq Urdu',serif;line-height:2.1}
+a{color:inherit}
+.wrap{max-width:860px;margin:0 auto;padding:0 14px}
+header{border-top:6px solid var(--green);background:var(--panel);border-bottom:1px solid var(--rule)}
+.mast{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:14px 0}
+.mast h1{margin:0;font:700 30px/1.2 'Source Serif 4',Georgia,serif;color:var(--green)}
+body.ur .mast h1{font-family:'Noto Nastaliq Urdu',serif;font-size:28px}
+.tools{display:flex;gap:6px;align-items:center}
+.tools button{padding:5px 11px}
+button{font:inherit;font-size:14px;border:1px solid var(--rule);background:var(--panel);color:var(--ink);border-radius:4px;padding:6px 12px;cursor:pointer}
+button.on,button.pri{background:var(--green);border-color:var(--green);color:#fff}
+body:not(.ur) .tools .u{font-family:'Noto Nastaliq Urdu',serif}
+nav{display:flex;gap:0;border-top:1px solid var(--rule)}
+nav button{flex:1;border:0;border-bottom:3px solid transparent;border-radius:0;background:none;font-weight:600;font-size:16px;padding:11px 4px}
+nav button.on{background:none;color:var(--green);border-bottom-color:var(--red)}
+main{padding:6px 0 10px}
+.item{background:var(--panel);border-bottom:1px solid var(--rule);padding:14px 4px}
+.meta{font-size:13px;color:var(--mute)}
+.meta b{color:var(--green)}
+.item h3{margin:4px 0 4px;font:600 19px/1.35 'Source Serif 4',Georgia,serif}
+body.ur .item h3{font-family:'Noto Nastaliq Urdu',serif;line-height:2}
+.item p{margin:0 0 6px}
+.item a.more{font-size:14px;color:var(--green);font-weight:600}
+.item .del{float:right;color:var(--red)}
+.ad{display:flex;gap:12px;align-items:center;background:var(--adbg);border:1px dashed var(--mute);padding:12px;margin:10px 0;text-decoration:none}
+.ad img{width:84px;height:64px;object-fit:cover}
+.ad small{color:var(--mute);font-size:12px}
+.ad b{display:block}
+.links h2{font:700 20px 'Source Serif 4',serif;margin:22px 0 8px}
+body.ur .links h2{font-family:'Noto Nastaliq Urdu',serif}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chips a{border:1px solid var(--rule);background:var(--panel);padding:6px 12px;text-decoration:none;font-size:14px}
+.chips a:hover{border-color:var(--green)}
+footer{margin-top:28px;padding:16px 0;border-top:1px solid var(--rule);color:var(--mute);font-size:13px;text-align:center}
+.empty{padding:40px 10px;text-align:center;color:var(--mute)}
+#modal{position:fixed;inset:0;background:#000a;display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:20px 10px;z-index:9}
+#modal.show{display:flex}
+.box{background:var(--panel);width:100%;max-width:720px;padding:18px;border-radius:6px}
+.box input,.box select{font:inherit;font-size:14px;padding:7px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:4px;min-width:0}
+.box h4{margin:18px 0 6px;font-size:16px}
+.row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
+.row input{flex:1 1 130px}.row input[type=number]{flex:0 0 64px}
+.pw{display:flex;gap:6px;margin:8px 0}.pw input{flex:1}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+#msg{font-size:14px;margin:6px 0;color:var(--green);white-space:pre-wrap}
+.err{color:var(--red)!important}
+body{direction:ltr}body.ur{direction:rtl}
+body.ur .item .del{float:left}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="mast">
+      <h1 id="site">Khabar Hub</h1>
+      <div class="tools">
+        <button id="bEn" onclick="setLang('en')">EN</button>
+        <button id="bUr" class="u" onclick="setLang('ur')">اردو</button>
+        <button id="bAdm" onclick="openAdmin()" data-t="admin">Admin</button>
+      </div>
+    </div>
+    <nav id="tabs">
+      <button data-tab="latest" data-t="latest"></button>
+      <button data-tab="country" data-t="country"></button>
+      <button data-tab="international" data-t="international"></button>
+    </nav>
+  </div>
+</header>
+<div class="wrap">
+  <div id="adtop"></div>
+  <main id="feed"></main>
+  <section class="links" id="links"></section>
+  <footer data-t="foot"></footer>
+</div>
+
+<div id="modal"><div class="box" id="box"></div></div>
+
+<script>
+const T={
+en:{latest:'Latest',country:'Country',international:'International',links:'Useful links',ad:'Ad',read:'Read full story',admin:'Admin',empty:'No news here yet. The admin can fetch news from the admin panel.',foot:'Summaries are generated by AI from the sources named on each story. Always read the full story at the source.',login:'Log in',email:'Email',pass:'Password',logout:'Log out',close:'Close',save:'Save changes',refresh:'Fetch & summarize all',add:'Add',saved:'Saved',loading:'Loading…',ago:{m:'min ago',h:'h ago',d:'d ago'}},
+ur:{latest:'تازہ ترین',country:'ملکی',international:'عالمی',links:'مفید لنکس',ad:'اشتہار',read:'مکمل خبر پڑھیں',admin:'ایڈمن',empty:'ابھی یہاں کوئی خبر نہیں۔ ایڈمن پینل سے خبریں حاصل کی جا سکتی ہیں۔',foot:'خلاصے مصنوعی ذہانت سے ہر خبر کے ذریعے کے مطابق بنائے گئے ہیں۔ مکمل خبر ہمیشہ اصل ذریعے پر پڑھیں۔',login:'لاگ اِن',email:'ای میل',pass:'پاس ورڈ',logout:'لاگ آؤٹ',close:'بند کریں',save:'تبدیلیاں محفوظ کریں',refresh:'سب خبریں حاصل کر کے خلاصہ بنائیں',add:'شامل کریں',saved:'محفوظ ہو گیا',loading:'لوڈ ہو رہا ہے…',ago:{m:'منٹ پہلے',h:'گھنٹے پہلے',d:'دن پہلے'}}
+};
+const $=s=>document.querySelector(s);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'#';
+let L=localStorage.lang||'en',tab='latest',CFG={settings:{}},ADM=null,TOKEN=localStorage.tok||'',ISADM=false;
+
+async function api(p,body){
+  try{
+    const r=await fetch('/api/'+p,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(TOKEN?{authorization:'Bearer '+TOKEN}:{})},body:body?JSON.stringify(body):undefined});
+    const j=await r.json();
+    if(r.status===401&&TOKEN&&p.startsWith('admin/')){TOKEN='';localStorage.tok='';ISADM=false}
+    return j;
+  }catch(e){return{error:'Network error'}}
+}
+function ago(ts){
+  const m=Math.max(1,Math.round((Date.now()-ts)/6e4)),t=T[L].ago;
+  return m<60?m+' '+t.m:m<1440?Math.round(m/60)+' '+t.h:Math.round(m/1440)+' '+t.d;
+}
+function setLang(l){
+  L=l;localStorage.lang=l;
+  document.body.classList.toggle('ur',l==='ur');
+  document.documentElement.lang=l;
+  $('#bEn').classList.toggle('on',l==='en');$('#bUr').classList.toggle('on',l==='ur');
+  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=T[l][e.dataset.t]);
+  $('#site').textContent=(l==='ur'?CFG.settings.siteNameUr:CFG.settings.siteName)||'Khabar Hub';
+  document.title=$('#site').textContent;
+  renderFeed();renderLinks();renderAds();
+}
+document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;loadNews()});
+
+let ITEMS=[];
+async function loadNews(){
+  document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
+  $('#feed').innerHTML='<div class="empty">'+T[L].loading+'</div>';
+  const j=await api('news?cat='+tab);
+  ITEMS=j.items||[];
+  if(j.error)$('#feed').innerHTML='<div class="empty err">'+esc(j.error)+'</div>';else renderFeed();
+}
+function adHtml(a){
+  return `<a class="ad" href="${esc(safeUrl(a.link))}" target="_blank" rel="noopener sponsored">${a.img?`<img src="${esc(safeUrl(a.img))}" alt="">`:''}<div><small>${T[L].ad}</small><b>${esc(a.title)}</b>${esc(a.text)}</div></a>`;
+}
+function renderAds(){const a=(CFG.ads||[])[0];$('#adtop').innerHTML=a?adHtml(a):''}
+function renderFeed(){
+  if(!ITEMS.length){if(!$('#feed').querySelector('.err'))$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
+  const ads=CFG.ads||[];let k=0;
+  $('#feed').innerHTML=ITEMS.map((x,i)=>{
+    const d=(x[L]&&x[L].t)?x[L]:x.en;
+    let h=`<article class="item">${ISADM?`<button class="del" onclick="delNews('${x.id}')">✕</button>`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}</div><h3>${esc(d.t)}</h3><p>${esc(d.s)}</p><a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a></article>`;
+    if(ads.length>1&&(i+1)%4===0)h+=adHtml(ads[1+(k++%(ads.length-1))]);
+    return h;
+  }).join('');
+}
+function renderLinks(){
+  const l=CFG.links||[];
+  $('#links').innerHTML=l.length?`<h2>${T[L].links}</h2><div class="chips">${l.map(x=>`<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener">${esc(x.title)}</a>`).join('')}</div>`:'';
+}
+async function delNews(id){
+  if(!confirm('Delete this story?'))return;
+  await api('admin/delete',{id});loadNews();
+}
+
+/* ---------- Admin ---------- */
+const SCHEMA={
+  sources:[['name','Name'],['url','RSS feed URL'],['cat','',['country','international']],['lang','',['en','ur']],['count','News count (1-8)','number']],
+  ads:[['title','Title'],['text','Text'],['link','Link URL'],['img','Image URL (optional)']],
+  links:[['title','Title'],['url','URL']]
+};
+const NEW={sources:{name:'',url:'',cat:'country',lang:'en',count:3},ads:{title:'',text:'',link:'',img:''},links:{title:'',url:''}};
+function show(h){$('#box').innerHTML=h;$('#modal').classList.add('show')}
+function closeModal(){$('#modal').classList.remove('show')}
+async function openAdmin(){
+  if(TOKEN){const c=await api('admin/cfg');if(!c.error){ADM=c;ISADM=true;return panel()}}
+  loginForm();
+}
+function loginForm(err){
+  show(`<h3>${T[L].admin}</h3>
+  <input id="em" type="email" placeholder="${T[L].email}" value="drrafiullahtajazai@gmail.com" style="width:100%">
+  <div class="pw"><input id="pw" type="password" placeholder="${T[L].pass}"><button onclick="const p=$('#pw');p.type=p.type==='password'?'text':'password'">👁</button></div>
+  <div id="msg" class="err">${esc(err||'')}</div>
+  <div class="bar"><button class="pri" onclick="doLogin()">${T[L].login}</button><button onclick="closeModal()">${T[L].close}</button></div>`);
+  $('#pw').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
+}
+async function doLogin(){
+  const j=await api('login',{email:$('#em').value,password:$('#pw').value});
+  if(j.error)return loginForm(j.error);
+  TOKEN=j.token;localStorage.tok=TOKEN;
+  ADM=await api('admin/cfg');ISADM=true;panel();renderFeed();
+}
+function editor(k){
+  return `<h4>${k==='sources'?'News sources':k==='ads'?'Ads (first = top banner, others in feed)':'Useful links'}</h4>`+
+  (ADM[k]||[]).map((r,i)=>`<div class="row">`+SCHEMA[k].map(([f,ph,o])=>
+    Array.isArray(o)?`<select data-k="${k}" data-i="${i}" data-f="${f}">${o.map(v=>`<option ${r[f]===v?'selected':''}>${v}</option>`).join('')}</select>`
+    :`<input ${o==='number'?'type="number" min="1" max="8"':''} placeholder="${ph}" data-k="${k}" data-i="${i}" data-f="${f}" value="${esc(r[f])}">`).join('')+
+    `<button onclick="rm('${k}',${i})">✕</button></div>`).join('')+
+    `<button onclick="add('${k}')">+ ${T[L].add}</button>`;
+}
+function panel(){
+  const s=ADM.settings||{};
+  show(`<h3>${T[L].admin}</h3>
+  <h4>Site name</h4><div class="row"><input data-k="settings" data-f="siteName" value="${esc(s.siteName)}" placeholder="English name"><input data-k="settings" data-f="siteNameUr" value="${esc(s.siteNameUr)}" placeholder="اردو نام" style="direction:rtl"></div>
+  ${editor('sources')}${editor('ads')}${editor('links')}
+  <div id="msg"></div>
+  <div class="bar"><button class="pri" onclick="save()">${T[L].save}</button><button class="pri" onclick="refreshAll()">${T[L].refresh}</button><button onclick="logout()">${T[L].logout}</button><button onclick="closeModal();loadNews()">${T[L].close}</button></div>`);
+}
+$('#box').addEventListener('input',e=>{
+  const d=e.target.dataset;if(!d.k)return;
+  const v=e.target.type==='number'?+e.target.value:e.target.value;
+  if(d.i===undefined)ADM[d.k][d.f]=v;else ADM[d.k][+d.i][d.f]=v;
+});
+$('#box').addEventListener('change',e=>{const d=e.target.dataset;if(d.k&&d.i!==undefined)ADM[d.k][+d.i][d.f]=e.target.value});
+function add(k){ADM[k].push({...NEW[k]});panel()}
+function rm(k,i){ADM[k].splice(i,1);panel()}
+function msg(t,bad){const m=$('#msg');if(m){m.textContent=t;m.className=bad?'err':''}}
+async function save(){
+  msg(T[L].loading);
+  const j=await api('admin/save',ADM);
+  if(j.error)return msg(j.error,1);
+  CFG=await api('config');setLang(L);msg(T[L].saved);
+  ADM=await api('admin/cfg');
+}
+async function refreshAll(){
+  await save();
+  const n=ADM.sources.length;let log='';
+  for(let i=0;i<n;i++){
+    msg(log+`(${i+1}/${n}) ${ADM.sources[i].name}…`);
+    const j=await api('admin/refresh',{i});
+    log+=(j.error?'✗ '+j.error:'✓ '+j.source+': '+j.count)+'\n';
+  }
+  msg(log);
+}
+function logout(){TOKEN='';localStorage.tok='';ISADM=false;closeModal();renderFeed()}
+$('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeModal()});
+
+(async()=>{
+  CFG=await api('config');
+  if(CFG.error)CFG={settings:{}};
+  if(TOKEN){const c=await api('admin/cfg');ISADM=!c.error}
+  setLang(L);loadNews();
+})();
+</script>
+</body>
+</html>
