@@ -156,8 +156,26 @@ async function refresh(env, cfg, i) {
   const UAH = { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } };
   const isFeed = t => /<(item|entry)[\s>]/.test(t);
   const bingPic = u => u.replace(/&amp;/g, '&').replace(/^http:\/\//, 'https://') + (/bing\.com\/th/.test(u) ? '&w=800&h=450&c=14' : '');
-  let xml = '', code = 0, gerr = '', viaG = false, viaB = false, gn = s.url.includes('news.google.com');
+  let xml = '', code = 0, gerr = '', derr = '', feedUrl = '', viaG = false, viaB = false, gn = s.url.includes('news.google.com');
   try { const r = await fetch(s.url, UAH); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
+  if (!isFeed(xml) && !gn && code === 200) { // got a web page, not a feed: look for the site's RSS feed
+    const cands = [];
+    for (const m of xml.matchAll(/<link[^>]+>/gi)) {
+      if (!/(rss|atom)\+xml/i.test(m[0])) continue;
+      const h = (m[0].match(/href=["']([^"']+)["']/i) || [])[1];
+      if (h && !/comment/i.test(h)) cands.push(h);
+    }
+    for (const pth of ['/feed', '/feed/', '/rss', '/rss.xml', '/feed.xml', '/atom.xml']) cands.push(pth);
+    let tried = 0;
+    for (const c of cands) {
+      if (tried >= 4) break;
+      let u;
+      try { u = new URL(c.replace(/&amp;/g, '&'), s.url).href; } catch (e) { continue; }
+      tried++; N++;
+      try { const fr = await fetch(u, UAH); if (fr.ok) { const ft = await fr.text(); if (isFeed(ft)) { xml = ft; feedUrl = u; break; } } } catch (e) { }
+    }
+    if (!feedUrl) derr = 'no RSS feed found on the page';
+  }
   if (!isFeed(xml) && !gn) { // blocked (403 etc.) or not a feed: fall back to Google News for this site
     let host = '';
     try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch (e) { }
@@ -180,7 +198,7 @@ async function refresh(env, cfg, i) {
       }
     }
   }
-  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (gerr || 'no fallback tried') + ')' };
+  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (derr ? derr + '; ' : '') + (gerr || 'no fallback tried') + ')' };
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
     .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
     .slice(0, n);
@@ -220,7 +238,7 @@ async function refresh(env, cfg, i) {
   }
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
+  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
 }
 
 export async function onRequest(ctx) {
