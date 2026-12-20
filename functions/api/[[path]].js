@@ -24,6 +24,22 @@ const DEF = {
 };
 
 let N = 0; // subrequest counter (free plan limit is 50)
+const MAX_AGE_H = 30; // stories older than this many hours are deleted automatically
+const MAX_AGE_MS = MAX_AGE_H * 3600e3;
+// Keep a story only if it is recent AND (it is your own post, comes from the phone script, or its source is still in Admin)
+const prune = (news, cfg) => {
+  const names = new Set((cfg.sources || []).map(s => s.name));
+  const lim = Date.now() - MAX_AGE_MS;
+  return news.filter(x => x.ts >= lim && (x.own || x.ext || names.has(x.src)));
+};
+async function purge(env, news, cfg) {
+  const kept = prune(news, cfg), keep = new Set(kept.map(x => x.id));
+  let d = 0;
+  for (const x of news) {
+    if (!keep.has(x.id) && x.own && x.img && x.img.startsWith('/api/img/') && d < 5) { d++; await env.NEWS.delete('img:' + x.id); }
+  }
+  return kept;
+}
 const MODELS = ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
 let GOOD = '', DEAD = 0, LASTERR = '';
 async function chat(env, messages, max) {
@@ -116,7 +132,7 @@ async function articleText(link) {
   } catch (e) { return { text: '', img: '' }; }
 }
 
-async function ingest(env, b) {
+async function ingest(env, b, cfg) {
   const src = String(b.src || '').trim().slice(0, 40);
   if (!src) return { error: 'src is required' };
   const cat = b.cat === 'country' ? 'country' : 'international';
@@ -130,6 +146,8 @@ async function ingest(env, b) {
     if (!/^https?:\/\//.test(link) || !title) continue;
     const id = hash(link);
     if (have.has(id)) continue;
+    const t0 = Number(it.ts);
+    if (t0 && t0 < Date.now() - MAX_AGE_MS) continue;
     const isUr = /[\u0600-\u06FF]/.test(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     const body = clean(String(it.text || '')).slice(0, 2500);
@@ -144,6 +162,7 @@ async function ingest(env, b) {
   news = news.concat(out).sort((a, b) => b.ts - a.ts);
   let k = 0;
   news = news.filter(x => !(x.src === src && !x.own && ++k > 20)).slice(0, 400);
+  news = await purge(env, news, cfg);
   await env.NEWS.put('news', JSON.stringify(news));
   return { ok: true, added: out.length };
 }
@@ -224,6 +243,7 @@ async function refresh(env, cfg, i) {
     }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
+    if (ts < Date.now() - MAX_AGE_MS) continue;
     const art = (viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
@@ -237,6 +257,7 @@ async function refresh(env, cfg, i) {
     out.push({ v: 4, img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  news = await purge(env, news, cfg);
   await env.NEWS.put('news', JSON.stringify(news));
   return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
 }
@@ -260,7 +281,7 @@ async function handle({ request, env }) {
 
   if (path === 'news') {
     const cat = url.searchParams.get('cat') || 'latest';
-    let list = (await env.NEWS.get('news', 'json')) || [];
+    let list = prune((await env.NEWS.get('news', 'json')) || [], cfg);
     if (cat !== 'latest') list = list.filter(x => x.cat === cat);
     return J({ items: list.slice(0, 60) });
   }
@@ -283,7 +304,7 @@ async function handle({ request, env }) {
 
   if (path === 'ingest') {
     if (!env.INGEST_KEY || request.headers.get('x-key') !== env.INGEST_KEY) return J({ error: 'forbidden' }, 403);
-    return J(await ingest(env, body));
+    return J(await ingest(env, body, cfg));
   }
 
   if (!path.startsWith('admin/')) return J({ error: 'Not found' }, 404);
@@ -299,7 +320,15 @@ async function handle({ request, env }) {
       links: (body.links || []).filter(x => x.title && x.url)
     };
     await env.NEWS.put('cfg', JSON.stringify(c));
-    return J({ ok: true, saved: c.sources.length });
+    const all = (await env.NEWS.get('news', 'json')) || [];
+    const kept = await purge(env, all, c);
+    if (kept.length !== all.length) await env.NEWS.put('news', JSON.stringify(kept));
+    const rev = (await env.NEWS.get('reviews', 'json')) || {};
+    const names = new Set(c.sources.map(x => x.name));
+    let rc = false;
+    for (const k of Object.keys(rev)) if (!names.has(k)) { delete rev[k]; rc = true; }
+    if (rc) await env.NEWS.put('reviews', JSON.stringify(rev));
+    return J({ ok: true, saved: c.sources.length, removed: all.length - kept.length });
   }
   if (path === 'admin/refresh') {
     try { return J(await refresh(env, cfg, +body.i)); } catch (e) { return J({ error: String(e.message || e) }, 500); }

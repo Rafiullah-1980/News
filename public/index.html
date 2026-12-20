@@ -242,7 +242,7 @@ async function save(){
   const skipped=ADM.sources.length-(j.saved||0);
   CFG=await api('config');setLang(L);
   const note=skipped>0?'⚠ '+skipped+' source row(s) skipped: name and URL are both required.':'';
-  msg(T[L].saved+' ('+j.saved+' sources)'+(note?'\n'+note:''),skipped>0);
+  msg(T[L].saved+' ('+j.saved+' sources'+(j.removed?', '+j.removed+' old stories removed':'')+')'+(note?'\n'+note:''),skipped>0);
   ADM=await api('admin/cfg');
   return note;
 }
