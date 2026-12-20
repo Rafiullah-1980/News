@@ -153,10 +153,22 @@ async function refresh(env, cfg, i) {
   if (!s) return { error: 'No such source' };
   N = 3;
   const n = Math.min(Math.max(+s.count || 3, 1), 8);
-  const r = await fetch(s.url, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } });
-  if (!r.ok) return { error: s.name + ': feed error ' + r.status };
-  const xml = await r.text();
-  const gn = s.url.includes('news.google.com');
+  const UAH = { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } };
+  const isFeed = t => /<(item|entry)[\s>]/.test(t);
+  let xml = '', code = 0, viaG = false, gn = s.url.includes('news.google.com');
+  try { const r = await fetch(s.url, UAH); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
+  if (!isFeed(xml) && !gn) { // blocked (403 etc.) or not a feed: fall back to Google News for this site
+    let host = '';
+    try { host = new URL(s.url).hostname.replace(/^www\./, ''); } catch (e) { }
+    if (host) {
+      try {
+        N++;
+        const g = await fetch('https://news.google.com/rss/search?q=site:' + host + '&hl=en-US&gl=US&ceid=US:en', UAH);
+        if (g.ok) { xml = await g.text(); gn = viaG = isFeed(xml); }
+      } catch (e) { }
+    }
+  }
+  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (Google News fallback found nothing)' };
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
     .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
     .slice(0, n);
@@ -191,7 +203,7 @@ async function refresh(env, cfg, i) {
   }
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name, count: out.length, partial };
+  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : ''), count: out.length, partial };
 }
 
 export async function onRequest(ctx) {
