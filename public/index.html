@@ -107,7 +107,7 @@ let L=localStorage.lang||'en',tab='latest',CFG={settings:{}},ADM=null,TOKEN=loca
 async function api(p,body){
   try{
     const r=await fetch('/api/'+p,{method:body?'POST':'GET',headers:{'content-type':'application/json',...(TOKEN?{authorization:'Bearer '+TOKEN}:{})},body:body?JSON.stringify(body):undefined});
-    const j=await r.json();
+    let j;try{j=await r.json()}catch(e){return{error:'Server error '+r.status}}
     if(r.status===401&&TOKEN&&p.startsWith('admin/')){TOKEN='';localStorage.tok='';ISADM=false}
     return j;
   }catch(e){return{error:'Network error'}}

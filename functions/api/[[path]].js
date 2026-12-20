@@ -150,7 +150,10 @@ async function refresh(env, cfg, i) {
   return { ok: true, source: s.name, count: out.length, partial };
 }
 
-export async function onRequest({ request, env }) {
+export async function onRequest(ctx) {
+  try { return await handle(ctx); } catch (e) { return J({ error: String((e && e.message) || e).slice(0, 300) }, 500); }
+}
+async function handle({ request, env }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   if (!env.NEWS) return J({ error: 'KV binding NEWS is missing. See setup steps.' }, 500);
