@@ -24,21 +24,33 @@ const DEF = {
 };
 
 let N = 0; // subrequest counter (free plan limit is 50)
-const MAX_AGE_H = 30; // stories older than this many hours are deleted automatically
+const MAX_AGE_H = 30; // a story is removed after this many hours ON YOUR SITE (counted from when it was added)
 const MAX_AGE_MS = MAX_AGE_H * 3600e3;
-// Keep a story only if it is recent AND (it is your own post, comes from the phone script, or its source is still in Admin)
+// Rules:
+//  - your own posts (written in Admin) never expire
+//  - stories of an Admin source expire MAX_AGE_H after being added, BUT the newest "count" stories of that source are always kept
+//  - stories from a source you removed in Admin are deleted
+//  - phone-script stories expire MAX_AGE_H after being added
 const prune = (news, cfg) => {
-  const names = new Set((cfg.sources || []).map(s => s.name));
   const lim = Date.now() - MAX_AGE_MS;
-  return news.filter(x => x.ts >= lim && (x.own || x.ext || names.has(x.src)));
+  const age = x => x.added || Date.now(); // not yet stamped = counts as new
+  const want = new Map((cfg.sources || []).map(s => [s.name, Math.min(Math.max(+s.count || 3, 1), 8)]));
+  const keep = new Set(), by = {};
+  for (const x of news) {
+    if (x.own) { keep.add(x.id); continue; }
+    if (x.ext) { if (age(x) >= lim) keep.add(x.id); continue; }
+    if (!want.has(x.src)) continue;
+    (by[x.src] = by[x.src] || []).push(x);
+  }
+  for (const [src, list] of Object.entries(by)) {
+    list.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    list.forEach((x, i) => { if (age(x) >= lim || i < want.get(src)) keep.add(x.id); });
+  }
+  return news.filter(x => keep.has(x.id));
 };
 async function purge(env, news, cfg) {
-  const kept = prune(news, cfg), keep = new Set(kept.map(x => x.id));
-  let d = 0;
-  for (const x of news) {
-    if (!keep.has(x.id) && x.own && x.img && x.img.startsWith('/api/img/') && d < 5) { d++; await env.NEWS.delete('img:' + x.id); }
-  }
-  return kept;
+  for (const x of news) if (!x.added && !x.own) x.added = Date.now(); // stamp older stories so their clock starts now
+  return prune(news, cfg);
 }
 const MODELS = ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
 let GOOD = '', DEAD = 0, LASTERR = '';
@@ -146,8 +158,6 @@ async function ingest(env, b, cfg) {
     if (!/^https?:\/\//.test(link) || !title) continue;
     const id = hash(link);
     if (have.has(id)) continue;
-    const t0 = Number(it.ts);
-    if (t0 && t0 < Date.now() - MAX_AGE_MS) continue;
     const isUr = /[\u0600-\u06FF]/.test(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     const body = clean(String(it.text || '')).slice(0, 2500);
@@ -157,7 +167,7 @@ async function ingest(env, b, cfg) {
     let img = String(it.img || '');
     if (!/^https?:\/\//.test(img)) img = '';
     const ts = Math.min(Number(it.ts) || Date.now(), Date.now());
-    out.push({ v: 4, ext: true, img, id, src, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
+    out.push({ v: 4, ext: true, added: Date.now(), img, id, src, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
   news = news.concat(out).sort((a, b) => b.ts - a.ts);
   let k = 0;
@@ -218,11 +228,9 @@ async function refresh(env, cfg, i) {
     }
   }
   if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (derr ? derr + '; ' : '') + (gerr || 'no fallback tried') + ')' };
-  const allEntries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
-    .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); });
-  const stale = m => { const d = Date.parse(tag(m[0], 'pubDate') || tag(m[0], 'published') || tag(m[0], 'updated')); return d && d < Date.now() - MAX_AGE_MS; };
-  const tooOld = allEntries.filter(stale).length;
-  const entries = allEntries.filter(m => !stale(m)).slice(0, n); // drop too-old stories first, then take the newest n
+  const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
+    .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
+    .slice(0, n);
   let news = (await env.NEWS.get('news', 'json')) || [];
   const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
@@ -241,11 +249,11 @@ async function refresh(env, cfg, i) {
     if (old.has(id) && old.get(id).v === 4) {
       const o = old.get(id);
       if (!o.img && viaB) { const mi = b.match(/<News:Image>\s*([^<\s]+)/i); if (mi) o.img = bingPic(mi[1]); }
+      if (!o.added) o.added = Date.now();
       out.push(o); continue;
     }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
-    if (ts < Date.now() - MAX_AGE_MS) continue;
     const art = (viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
@@ -256,12 +264,13 @@ async function refresh(env, cfg, i) {
     const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, isUr ? 'ur' : 'en');
     const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
     const mine = { t: title, s: sum };
-    out.push({ v: 4, img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
+    out.push({ v: 4, added: Date.now(), img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
-  news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  const outIds = new Set(out.map(x => x.id)); // keep this source's earlier stories on the site; they expire by the 30-hour rule
+  news = news.filter(x => !outIds.has(x.id)).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   news = await purge(env, news, cfg);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, tooOld, partial };
+  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
 }
 
 export async function onRequest(ctx) {
