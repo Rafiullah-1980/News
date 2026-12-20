@@ -155,7 +155,7 @@ async function refresh(env, cfg, i) {
   const n = Math.min(Math.max(+s.count || 3, 1), 8);
   const UAH = { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } };
   const isFeed = t => /<(item|entry)[\s>]/.test(t);
-  let xml = '', code = 0, gerr = '', viaG = false, gn = s.url.includes('news.google.com');
+  let xml = '', code = 0, gerr = '', viaG = false, viaB = false, gn = s.url.includes('news.google.com');
   try { const r = await fetch(s.url, UAH); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
   if (!isFeed(xml) && !gn) { // blocked (403 etc.) or not a feed: fall back to Google News for this site
     let host = '';
@@ -168,9 +168,18 @@ async function refresh(env, cfg, i) {
         if (isFeed(gt)) { xml = gt; gn = viaG = true; }
         else gerr = 'Google status ' + g.status + (g.ok ? ', not a feed: ' + gt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) : '');
       } catch (e) { gerr = 'Google request failed: ' + String((e && e.message) || e).slice(0, 80); }
+      if (!isFeed(xml)) {
+        try {
+          N++;
+          const bg = await fetch('https://www.bing.com/news/search?q=site%3A' + host + '&format=rss', UAH);
+          const bt = bg.ok ? await bg.text() : '';
+          if (isFeed(bt)) { xml = bt; gn = viaB = true; }
+          else gerr += '; Bing status ' + bg.status + (bg.ok ? ', no stories' : '');
+        } catch (e) { gerr += '; Bing request failed'; }
+      }
     }
   }
-  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (gerr || 'Google News not tried') + ')' };
+  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (gerr || 'no fallback tried') + ')' };
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
     .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
     .slice(0, n);
@@ -182,8 +191,9 @@ async function refresh(env, cfg, i) {
     if (N > 38) { partial = true; break; }
     const b = m[0];
     let title = clean(tag(b, 'title'));
-    if (gn) title = title.replace(/\s+-\s+[^-]+$/, '');
-    const link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
+    if (gn && !viaB) title = title.replace(/\s+-\s+[^-]+$/, '');
+    let link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
+    if (viaB) { const mm = link.match(/[?&]url=([^&]+)/); if (mm) { try { link = decodeURIComponent(mm[1]); } catch (e) { } } }
     if (!title || !link) continue;
     const id = hash(link);
     const isUr = ara(title) > lat(title);
@@ -191,11 +201,11 @@ async function refresh(env, cfg, i) {
     if (old.has(id) && old.get(id).v === 4) { out.push(old.get(id)); continue; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
-    const art = link.includes('news.google.com') ? { text: '', img: '' } : await articleText(link);
+    const art = (viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
-    if (gn) body = '';
-    const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || [])[1] || '';
+    if (gn && !viaB) body = '';
+    const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || b.match(/<News:Image>\s*([^<\s]+)/i) || [])[1] || '';
     let img = (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
     const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, isUr ? 'ur' : 'en');
@@ -205,7 +215,7 @@ async function refresh(env, cfg, i) {
   }
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : ''), count: out.length, partial };
+  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News)' : ''), count: out.length, partial };
 }
 
 export async function onRequest(ctx) {
