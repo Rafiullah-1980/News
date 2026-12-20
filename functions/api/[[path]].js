@@ -155,7 +155,7 @@ async function refresh(env, cfg, i) {
   const n = Math.min(Math.max(+s.count || 3, 1), 8);
   const UAH = { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } };
   const isFeed = t => /<(item|entry)[\s>]/.test(t);
-  let xml = '', code = 0, viaG = false, gn = s.url.includes('news.google.com');
+  let xml = '', code = 0, gerr = '', viaG = false, gn = s.url.includes('news.google.com');
   try { const r = await fetch(s.url, UAH); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
   if (!isFeed(xml) && !gn) { // blocked (403 etc.) or not a feed: fall back to Google News for this site
     let host = '';
@@ -164,11 +164,13 @@ async function refresh(env, cfg, i) {
       try {
         N++;
         const g = await fetch('https://news.google.com/rss/search?q=site:' + host + '&hl=en-US&gl=US&ceid=US:en', UAH);
-        if (g.ok) { xml = await g.text(); gn = viaG = isFeed(xml); }
-      } catch (e) { }
+        const gt = g.ok ? await g.text() : '';
+        if (isFeed(gt)) { xml = gt; gn = viaG = true; }
+        else gerr = 'Google status ' + g.status + (g.ok ? ', not a feed: ' + gt.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 70) : '');
+      } catch (e) { gerr = 'Google request failed: ' + String((e && e.message) || e).slice(0, 80); }
     }
   }
-  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (Google News fallback found nothing)' };
+  if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (gerr || 'Google News not tried') + ')' };
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
     .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
     .slice(0, n);
