@@ -24,6 +24,23 @@ const DEF = {
 };
 
 let N = 0; // subrequest counter (free plan limit is 50)
+const MODELS = ['@cf/meta/llama-3.1-8b-instruct-fast', '@cf/google/gemma-4-26b-a4b-it', '@cf/zai-org/glm-4.7-flash', '@cf/meta/llama-3.3-70b-instruct-fp8-fast'];
+let GOOD = '', DEAD = 0, LASTERR = '';
+async function chat(env, messages, max) {
+  if (Date.now() < DEAD) throw new Error(LASTERR);
+  const list = [env.AI_MODEL, GOOD, ...MODELS].filter((m, i, a) => m && a.indexOf(m) === i);
+  for (const m of list) {
+    try {
+      N++;
+      const r = await env.AI.run(m, { messages, max_tokens: max });
+      const t = (typeof r === 'string' ? r : r && (r.response || (r.result && r.result.response) || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '';
+      if (String(t).trim()) { GOOD = m; return String(t).trim(); }
+      LASTERR = m + ': empty reply';
+    } catch (e) { LASTERR = m + ': ' + String((e && e.message) || e).slice(0, 160); }
+  }
+  DEAD = Date.now() + 60000;
+  throw new Error('No AI model worked. Last error: ' + LASTERR);
+}
 const enc = new TextEncoder();
 async function sign(env, data) {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SESSION_SECRET || env.ADMIN_PASSWORD || 'x'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -43,19 +60,15 @@ const clean = x => (x || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/
   .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const tag = (b, n) => { const m = b.match(new RegExp('<' + n + '[^>]*>([\\s\\S]*?)</' + n + '>')); return m ? m[1] : ''; };
 const hash = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
-const extract = t => t.split(/(?<=[.!?۔])\s+/).slice(0, 2).join(' ').slice(0, 350);
+const extract = t => t.split(/(?<=[.!?۔])\s+/).filter(x => !/(facebook|twitter|whatsapp|messenger|linkedin|-->)/i.test(x)).slice(0, 2).join(' ').slice(0, 350);
 
 async function summarize(env, title, text, lang) {
   if (env.AI && lang === 'en') {
     try {
-      N++;
-      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-        messages: [
-          { role: 'system', content: 'You are a news editor. Summarize the news story in at most 2 clear, factual sentences (max 45 words). Ignore menus and navigation text. Output only the summary.' },
-          { role: 'user', content: title + '\n' + text.slice(0, 2500) }
-        ], max_tokens: 140
-      });
-      if (r && r.response) return r.response.trim();
+      return await chat(env, [
+        { role: 'system', content: 'You are a news editor. Summarize the news story in at most 2 clear, factual sentences (max 45 words). Ignore menus and navigation text. Output only the summary.' },
+        { role: 'user', content: title + '\n' + text.slice(0, 2500) }
+      ], 140);
     } catch (e) { }
   }
   return extract(text || title);
@@ -73,14 +86,10 @@ async function tr(env, text, from, to) {
       if (okTr(o, to)) return o;
     } catch (e) { }
     try {
-      N++;
-      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
-        messages: [
-          { role: 'system', content: 'Translate the user text into ' + (to === 'urdu' ? 'Urdu' : 'English') + '. Output only the translation.' },
-          { role: 'user', content: x.slice(0, 700) }
-        ], max_tokens: 400
-      });
-      const o = ((r && r.response) || '').trim();
+      const o = await chat(env, [
+        { role: 'system', content: 'Translate the user text into ' + (to === 'urdu' ? 'Urdu' : 'English') + '. Output only the translation.' },
+        { role: 'user', content: x.slice(0, 700) }
+      ], 400);
       if (okTr(o, to)) return o;
     } catch (e) { }
     return '';
@@ -92,9 +101,7 @@ async function tr(env, text, from, to) {
   return out.join(' ');
 }
 async function llm(env, system, user, max) {
-  N++;
-  const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: max });
-  return ((r && r.response) || '').trim();
+  return chat(env, [{ role: 'system', content: system }, { role: 'user', content: user }], max);
 }
 async function articleText(link) {
   try {
@@ -104,7 +111,7 @@ async function articleText(link) {
     const img = (raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image/i) || [])[1] || '';
     const h = raw.replace(/<(nav|header|footer|aside|script|style|noscript)[\s\S]*?<\/\1>/gi, ' ');
     const text = [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(m => clean(m[1]))
-      .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x) && !/^(Image (source|caption)|By |Published|Share|Save)/i.test(x)).join(' ').slice(0, 2500);
+      .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x) && !/^(Image (source|caption)|By |Published|Share|Save)/i.test(x) && !/(facebook|twitter|whatsapp|messenger|linkedin|-->)/i.test(x)).join(' ').slice(0, 2500);
     return { text, img };
   } catch (e) { return { text: '', img: '' }; }
 }
