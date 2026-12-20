@@ -156,7 +156,10 @@ async function refresh(env, cfg, i) {
   const r = await fetch(s.url, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } });
   if (!r.ok) return { error: s.name + ': feed error ' + r.status };
   const xml = await r.text();
-  const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)].slice(0, n);
+  const gn = s.url.includes('news.google.com');
+  const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
+    .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
+    .slice(0, n);
   let news = (await env.NEWS.get('news', 'json')) || [];
   const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
@@ -164,11 +167,12 @@ async function refresh(env, cfg, i) {
   for (const m of entries) {
     if (N > 38) { partial = true; break; }
     const b = m[0];
-    const title = clean(tag(b, 'title'));
+    let title = clean(tag(b, 'title'));
+    if (gn) title = title.replace(/\s+-\s+[^-]+$/, '');
     const link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
     if (!title || !link) continue;
     const id = hash(link);
-    const isUr = /[\u0600-\u06FF]/.test(title);
+    const isUr = ara(title) > lat(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     if (old.has(id) && old.get(id).v === 4) { out.push(old.get(id)); continue; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
@@ -176,6 +180,7 @@ async function refresh(env, cfg, i) {
     const art = link.includes('news.google.com') ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
+    if (gn) body = '';
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || [])[1] || '';
     let img = (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';

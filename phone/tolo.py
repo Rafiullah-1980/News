@@ -22,6 +22,15 @@ SITES = [
         # finds article links such as /afghanistan-185214
         "pattern": r'href=["\'](?:https?://(?:www\.)?tolonews\.com)?(/[a-z]+(?:-[a-z]+)*-\d{5,7})["\']',
     },
+    {
+        "name": "Bakhtar News",
+        "cat": "country",
+        "count": 8,
+        "base": "https://www.bakhtarnews.af",
+        "pages": ["https://www.bakhtarnews.af/en"],
+        # GUESS: adjust after checking real article links
+        "pattern": r'href=["\'](?:https?://(?:www\.)?bakhtarnews\.af)?(/en/[^"\'#?]+)["\']',
+    },
 ]
 
 JUNK = re.compile(r"(facebook|twitter|whatsapp|messenger|linkedin|-->|cookie|subscribe)", re.I)
@@ -29,8 +38,20 @@ JUNK = re.compile(r"(facebook|twitter|whatsapp|messenger|linkedin|-->|cookie|sub
 
 def get(url, timeout=25):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "en"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read().decode(r.headers.get_content_charset() or "utf-8", "replace")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.read().decode(r.headers.get_content_charset() or "utf-8", "replace")
+    except Exception as first:
+        import subprocess
+        try:
+            c = subprocess.run(["curl", "-sfL", "--max-time", str(timeout), "-A", UA,
+                                "-H", "Accept-Language: en", url], capture_output=True)
+        except Exception:
+            raise first
+        if c.returncode != 0 or not c.stdout:
+            raise first
+        return c.stdout.decode("utf-8", "replace")
+
 
 
 def clean(x):
