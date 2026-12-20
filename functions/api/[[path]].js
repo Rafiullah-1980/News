@@ -23,6 +23,7 @@ const DEF = {
   ]
 };
 
+let N = 0; // subrequest counter (free plan limit is 50)
 const enc = new TextEncoder();
 async function sign(env, data) {
   const key = await crypto.subtle.importKey('raw', enc.encode(env.SESSION_SECRET || env.ADMIN_PASSWORD || 'x'), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
@@ -47,6 +48,7 @@ const extract = t => t.split(/(?<=[.!?۔])\s+/).slice(0, 2).join(' ').slice(0, 3
 async function summarize(env, title, text, lang) {
   if (env.AI && lang === 'en') {
     try {
+      N++;
       const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
         messages: [
           { role: 'system', content: 'You are a news editor. Summarize the news story in at most 2 clear, factual sentences (max 45 words). Ignore menus and navigation text. Output only the summary.' },
@@ -59,14 +61,29 @@ async function summarize(env, title, text, lang) {
   return extract(text || title);
 }
 const bad = t => { const w = t.split(/\s+/); return w.length > 8 && new Set(w).size / w.length < 0.45; };
+const lat = t => (t.match(/[A-Za-z]/g) || []).length, ara = t => (t.match(/[\u0600-\u06FF]/g) || []).length;
+const okTr = (o, to) => o && !bad(o) && (to === 'urdu' ? lat(o) <= ara(o) * 0.3 : ara(o) <= lat(o) * 0.3);
 async function tr(env, text, from, to) {
   if (!env.AI || !text) return '';
   const one = async x => {
     try {
-      const r = await env.AI.run('@cf/meta/m2m100-1.2b', { text: x.slice(0, 500), source_lang: from, target_lang: to });
+      N++;
+      const r = await env.AI.run('@cf/meta/m2m100-1.2b', { text: x.slice(0, 700), source_lang: from, target_lang: to });
       const o = (r && r.translated_text) || '';
-      return o && !bad(o) ? o : '';
-    } catch (e) { return ''; }
+      if (okTr(o, to)) return o;
+    } catch (e) { }
+    try {
+      N++;
+      const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
+        messages: [
+          { role: 'system', content: 'Translate the user text into ' + (to === 'urdu' ? 'Urdu' : 'English') + '. Output only the translation.' },
+          { role: 'user', content: x.slice(0, 700) }
+        ], max_tokens: 400
+      });
+      const o = ((r && r.response) || '').trim();
+      if (okTr(o, to)) return o;
+    } catch (e) { }
+    return '';
   };
   let parts = text.split(/(?<=[.!?۔])\s+/);
   if (parts.length > 2) parts = [parts[0], parts.slice(1).join(' ')];
@@ -74,8 +91,14 @@ async function tr(env, text, from, to) {
   for (const p of parts) { const o = await one(p); if (!o) return ''; out.push(o); }
   return out.join(' ');
 }
+async function llm(env, system, user, max) {
+  N++;
+  const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', { messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: max });
+  return ((r && r.response) || '').trim();
+}
 async function articleText(link) {
   try {
+    N++;
     const r = await fetch(link, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' }, signal: AbortSignal.timeout(6000) });
     const raw = await r.text();
     const img = (raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image/i) || [])[1] || '';
@@ -89,15 +112,18 @@ async function articleText(link) {
 async function refresh(env, cfg, i) {
   const s = cfg.sources[i];
   if (!s) return { error: 'No such source' };
+  N = 3;
   const n = Math.min(Math.max(+s.count || 3, 1), 8);
   const r = await fetch(s.url, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } });
   if (!r.ok) return { error: s.name + ': feed error ' + r.status };
   const xml = await r.text();
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)].slice(0, n);
   let news = (await env.NEWS.get('news', 'json')) || [];
-  const old = new Map(news.filter(x => x.src === s.name).map(x => [x.id, x]));
+  const old = new Map(news.filter(x => !x.own && x.src === s.name).map(x => [x.id, x]));
   const out = [];
+  let partial = false;
   for (const m of entries) {
+    if (N > 38) { partial = true; break; }
     const b = m[0];
     const title = clean(tag(b, 'title'));
     const link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
@@ -119,19 +145,24 @@ async function refresh(env, cfg, i) {
     const mine = { t: title, s: sum };
     out.push({ v: 4, img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
-  news = news.filter(x => x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  news = news.filter(x => x.own || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name, count: out.length };
+  return { ok: true, source: s.name, count: out.length, partial };
 }
 
 export async function onRequest({ request, env }) {
   const url = new URL(request.url);
   const path = url.pathname.replace(/^\/api\/?/, '').replace(/\/$/, '');
   if (!env.NEWS) return J({ error: 'KV binding NEWS is missing. See setup steps.' }, 500);
+  if (path.startsWith('img/')) {
+    const { value, metadata } = await env.NEWS.getWithMetadata('img:' + path.slice(4), 'arrayBuffer');
+    if (!value) return new Response('not found', { status: 404 });
+    return new Response(value, { headers: { 'content-type': (metadata && metadata.ct) || 'image/jpeg', 'cache-control': 'public, max-age=86400' } });
+  }
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
   const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
 
-  if (path === 'config') return J({ settings: cfg.settings, ads: cfg.ads, links: cfg.links });
+  if (path === 'config') return J({ settings: cfg.settings, ads: cfg.ads, links: cfg.links, reviews: (await env.NEWS.get('reviews', 'json')) || {} });
 
   if (path === 'news') {
     const cat = url.searchParams.get('cat') || 'latest';
@@ -174,9 +205,61 @@ export async function onRequest({ request, env }) {
   if (path === 'admin/refresh') {
     try { return J(await refresh(env, cfg, +body.i)); } catch (e) { return J({ error: String(e.message || e) }, 500); }
   }
-  if (path === 'admin/delete') {
-    const news = ((await env.NEWS.get('news', 'json')) || []).filter(x => x.id !== body.id);
+  if (path === 'admin/post') {
+    const title = String(body.title || '').trim().slice(0, 300), text = String(body.text || '').trim().slice(0, 600);
+    if (!title) return J({ error: 'Title is required' }, 400);
+    const isUr = /[\u0600-\u06FF]/.test(title);
+    const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
+    N = 0;
+    const other = { t: await tr(env, title, from, to), s: text ? await tr(env, text, from, to) : '' };
+    const mine = { t: title, s: text };
+    const id = 'o' + Date.now().toString(36);
+    let img = '';
+    const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(body.imgData || '');
+    if (m) {
+      const bin = atob(m[2]);
+      if (bin.length > 1.5e6) return J({ error: 'Image too large' }, 400);
+      await env.NEWS.put('img:' + id, Uint8Array.from(bin, c => c.charCodeAt(0)), { metadata: { ct: m[1] } });
+      img = '/api/img/' + id;
+    } else if (/^https?:\/\//.test(body.imgUrl || '')) img = body.imgUrl;
+    const link = /^https?:\/\//.test(body.link || '') ? body.link : '';
+    const item = { v: 4, own: true, img, id, src: String(body.src || 'Editor').slice(0, 40), cat: body.cat === 'international' ? 'international' : 'country', link, ts: Date.now(), en: isUr ? other : mine, ur: isUr ? mine : other };
+    const news = [item, ...((await env.NEWS.get('news', 'json')) || [])].slice(0, 400);
     await env.NEWS.put('news', JSON.stringify(news));
+    return J({ ok: true, translated: !!other.t });
+  }
+  if (path === 'admin/critique') {
+    if (!env.AI) return J({ error: 'Workers AI binding (AI) is missing' }, 500);
+    const news = (await env.NEWS.get('news', 'json')) || [];
+    const it = news.find(x => x.id === body.id);
+    if (!it) return J({ error: 'Story not found' }, 404);
+    N = 0;
+    let text = it.link ? (await articleText(it.link)).text : '';
+    if (text.length < 200) text = ((it.en.t || it.ur.t) + '. ' + (it.en.s || it.ur.s)).trim();
+    const en = await llm(env, 'You are a careful media critic. Using ONLY the news text provided, write a short critical analysis in plain English (max 90 words): which claims are unsupported or lack named sources, what context or opposing viewpoints are missing, and any one-sided wording. Do not invent facts, names, numbers or events. If the text is too short to judge, say so honestly.', (it.en.t || it.ur.t) + '\n' + text.slice(0, 2500), 260);
+    if (!en) return J({ error: 'AI returned nothing, try again' }, 500);
+    it.crit = { en, ur: await tr(env, en, 'english', 'urdu'), ts: Date.now() };
+    await env.NEWS.put('news', JSON.stringify(news));
+    return J({ ok: true, crit: it.crit });
+  }
+  if (path === 'admin/review') {
+    if (!env.AI) return J({ error: 'Workers AI binding (AI) is missing' }, 500);
+    const news = (await env.NEWS.get('news', 'json')) || [];
+    const mine = news.filter(x => !x.own && x.src === body.src).slice(0, 8);
+    if (mine.length < 3) return J({ error: 'Fetch at least 3 stories from this source first' }, 400);
+    N = 0;
+    const en = await llm(env, 'You are a careful media critic. Below are headlines and summaries from one news outlet. In at most 90 words describe which topics it emphasizes, the tone or wording it uses, and what perspectives appear to be missing. Base it ONLY on the text. This is a small sample, so avoid sweeping claims about the outlet. Do not invent facts.', mine.map(x => '- ' + (x.en.t || x.ur.t) + ': ' + (x.en.s || x.ur.s)).join('\n').slice(0, 3500), 260);
+    if (!en) return J({ error: 'AI returned nothing, try again' }, 500);
+    const rev = (await env.NEWS.get('reviews', 'json')) || {};
+    rev[body.src] = { en, ur: await tr(env, en, 'english', 'urdu'), n: mine.length, ts: Date.now() };
+    await env.NEWS.put('reviews', JSON.stringify(rev));
+    return J({ ok: true });
+  }
+  if (path === 'admin/delete') {
+    const all = (await env.NEWS.get('news', 'json')) || [];
+    const it = all.find(x => x.id === body.id);
+    if (it && it.img && it.img.startsWith('/api/img/')) await env.NEWS.delete('img:' + body.id);
+    await env.NEWS.put('news', JSON.stringify(all.filter(x => x.id !== body.id)));
     return J({ ok: true });
   }
   return J({ error: 'Not found' }, 404);
