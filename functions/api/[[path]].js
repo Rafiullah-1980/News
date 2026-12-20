@@ -218,9 +218,11 @@ async function refresh(env, cfg, i) {
     }
   }
   if (!isFeed(xml)) return { error: s.name + ': feed error ' + code + ' (' + (derr ? derr + '; ' : '') + (gerr || 'no fallback tried') + ')' };
-  const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
-    .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
-    .slice(0, n);
+  const allEntries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
+    .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); });
+  const stale = m => { const d = Date.parse(tag(m[0], 'pubDate') || tag(m[0], 'published') || tag(m[0], 'updated')); return d && d < Date.now() - MAX_AGE_MS; };
+  const tooOld = allEntries.filter(stale).length;
+  const entries = allEntries.filter(m => !stale(m)).slice(0, n); // drop too-old stories first, then take the newest n
   let news = (await env.NEWS.get('news', 'json')) || [];
   const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
@@ -259,7 +261,7 @@ async function refresh(env, cfg, i) {
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   news = await purge(env, news, cfg);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
+  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, tooOld, partial };
 }
 
 export async function onRequest(ctx) {

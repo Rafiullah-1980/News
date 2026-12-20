@@ -263,7 +263,7 @@ async function refreshAll(){
   for(let i=0;i<n;i++){
     msg(log+`(${i+1}/${n}) ${ADM.sources[i].name}…`);
     const j=await api('admin/refresh',{i});
-    log+=(j.error?'✗ '+j.error:'✓ '+j.source+': '+j.count+(j.partial?' (press Fetch again for the rest)':''))+'\n';
+    log+=(j.error?'✗ '+j.error:'✓ '+j.source+': '+j.count+(j.tooOld?' ('+j.tooOld+' older than 30h skipped)':'')+(j.partial?' (press Fetch again for the rest)':''))+'\n';
   }
   msg(log);
 }
