@@ -10,8 +10,6 @@ UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Ge
 SITES = [
     {"name": "Tolo news", "cat": "international", "domain": "tolonews.com", "count": 8,
      "junk": r"^TOLOnews\b|Breaking News, Sports and Politics"},
-    {"name": "Bakhtar News", "cat": "country", "domain": "bakhtarnews.af", "count": 8,
-     "junk": r"Bakhtar News Agency|True voice of|Admin Panel"},
 ]
 
 

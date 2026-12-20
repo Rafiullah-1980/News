@@ -155,6 +155,7 @@ async function refresh(env, cfg, i) {
   const n = Math.min(Math.max(+s.count || 3, 1), 8);
   const UAH = { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' } };
   const isFeed = t => /<(item|entry)[\s>]/.test(t);
+  const bingPic = u => u.replace(/&amp;/g, '&').replace(/^http:\/\//, 'https://') + (/bing\.com\/th/.test(u) ? '&w=800&h=450&c=14' : '');
   let xml = '', code = 0, gerr = '', viaG = false, viaB = false, gn = s.url.includes('news.google.com');
   try { const r = await fetch(s.url, UAH); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
   if (!isFeed(xml) && !gn) { // blocked (403 etc.) or not a feed: fall back to Google News for this site
@@ -198,7 +199,11 @@ async function refresh(env, cfg, i) {
     const id = hash(link);
     const isUr = ara(title) > lat(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
-    if (old.has(id) && old.get(id).v === 4) { out.push(old.get(id)); continue; }
+    if (old.has(id) && old.get(id).v === 4) {
+      const o = old.get(id);
+      if (!o.img && viaB) { const mi = b.match(/<News:Image>\s*([^<\s]+)/i); if (mi) o.img = bingPic(mi[1]); }
+      out.push(o); continue;
+    }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
     const art = (viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
@@ -206,7 +211,7 @@ async function refresh(env, cfg, i) {
     if (body.length < 200) body = desc;
     if (gn && !viaB) body = '';
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || b.match(/<News:Image>\s*([^<\s]+)/i) || [])[1] || '';
-    let img = (art.img || rssImg).replace(/&amp;/g, '&');
+    let img = viaB && !art.img ? bingPic(rssImg) : (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
     const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, isUr ? 'ur' : 'en');
     const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
@@ -215,7 +220,7 @@ async function refresh(env, cfg, i) {
   }
   news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
-  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News)' : ''), count: out.length, partial };
+  return { ok: true, source: s.name + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: out.length, partial };
 }
 
 export async function onRequest(ctx) {
