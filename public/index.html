@@ -54,6 +54,7 @@ footer{margin-top:28px;padding:16px 0;border-top:1px solid var(--rule);color:var
 #modal.show{display:flex}
 .box{background:var(--panel);width:100%;max-width:720px;padding:18px;border-radius:6px}
 .box input,.box select,.box textarea{font:inherit;font-size:14px;padding:7px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);border-radius:4px;min-width:0}
+.cronline{font-size:14px;margin:6px 0 2px;color:var(--green)}
 .box h4{margin:18px 0 6px;font-size:16px}
 .row{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px;padding-bottom:6px;border-bottom:1px solid var(--rule)}
 .row input{flex:1 1 130px}.row input[type=number]{flex:0 0 64px}
@@ -210,9 +211,16 @@ function editor(k){
     `${k==='sources'?`<button title="AI source analysis" onclick="reviewSrc(${i})">⚖</button>`:''}<button onclick="rm('${k}',${i})">✕</button></div>`).join('')+
     `<button onclick="add('${k}')">+ ${T[L].add}</button>`;
 }
+function cronLine(){
+  const c=ADM.cron;
+  if(!c||!c.ts)return '<div class="cronline err">Automatic update: no timer call received yet. Check CRON_KEY and your cron-job.org job.</div>';
+  const stale=Date.now()-c.ts>36e5;
+  return `<div class="cronline${stale||!c.ok?' err':''}">Automatic update: last ran ${ago(c.ts)} · ${esc(c.source)} ${c.ok?'('+c.count+' stories)':'✗ '+esc(c.error)}${stale?' · ⚠ no update for over an hour, check the timer':''}</div>`;
+}
 function panel(){
   const s=ADM.settings||{};
   show(`<h3>${T[L].admin}</h3>
+  ${cronLine()}
   <h4>Site name</h4><div class="row"><input data-k="settings" data-f="siteName" value="${esc(s.siteName)}" placeholder="English name"><input data-k="settings" data-f="siteNameUr" value="${esc(s.siteNameUr)}" placeholder="اردو نام" style="direction:rtl"></div>
   ${editor('sources')}${editor('ads')}${editor('links')}
   <h4>Add your own news</h4>

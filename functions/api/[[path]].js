@@ -307,10 +307,13 @@ async function handle({ request, env }) {
 
   if (path === 'cron') { // rotates through sources, one per call
     if (!env.CRON_KEY || url.searchParams.get('key') !== env.CRON_KEY) return J({ error: 'forbidden' }, 403);
-    let i = +(await env.NEWS.get('rot')) || 0;
+    const st = await env.NEWS.get('rot', 'json');
+    let i = (st && typeof st === 'object' ? +st.next : +st) || 0;
     if (i >= cfg.sources.length) i = 0;
-    await env.NEWS.put('rot', String(i + 1));
-    return J(await refresh(env, cfg, i));
+    let r;
+    try { r = await refresh(env, cfg, i); } catch (e) { r = { error: String((e && e.message) || e).slice(0, 150) }; }
+    await env.NEWS.put('rot', JSON.stringify({ next: i + 1, ts: Date.now(), source: (cfg.sources[i] || {}).name || '', ok: !r.error, count: r.count || 0, error: r.error || '' }));
+    return J(r);
   }
 
   if (path === 'ingest') {
@@ -322,7 +325,7 @@ async function handle({ request, env }) {
   const tok = (request.headers.get('authorization') || '').replace('Bearer ', '');
   if (!await okToken(env, tok)) return J({ error: 'Login required' }, 401);
 
-  if (path === 'admin/cfg') return J(cfg);
+  if (path === 'admin/cfg') { const cr = await env.NEWS.get('rot', 'json'); return J({ ...cfg, cron: cr && typeof cr === 'object' ? cr : null }); }
   if (path === 'admin/save') {
     const c = {
       settings: { siteName: String(body.settings?.siteName || 'Khabar Hub'), siteNameUr: String(body.settings?.siteNameUr || 'خبر ہب') },
