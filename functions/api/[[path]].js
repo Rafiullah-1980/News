@@ -38,7 +38,7 @@ async function okToken(env, t) {
 }
 
 const clean = x => (x || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/g, ' ')
-  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, '&')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(+d)).replace(/&apos;/g, "'").replace(/&amp;/g, '&')
   .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const tag = (b, n) => { const m = b.match(new RegExp('<' + n + '[^>]*>([\\s\\S]*?)</' + n + '>')); return m ? m[1] : ''; };
 const hash = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
@@ -81,7 +81,7 @@ async function articleText(link) {
     const img = (raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image/i) || [])[1] || '';
     const h = raw.replace(/<(nav|header|footer|aside|script|style|noscript)[\s\S]*?<\/\1>/gi, ' ');
     const text = [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(m => clean(m[1]))
-      .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x)).join(' ').slice(0, 2500);
+      .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x) && !/^(Image (source|caption)|By |Published|Share|Save)/i.test(x)).join(' ').slice(0, 2500);
     return { text, img };
   } catch (e) { return { text: '', img: '' }; }
 }
@@ -97,14 +97,15 @@ async function refresh(env, cfg, i) {
   let news = (await env.NEWS.get('news', 'json')) || [];
   const old = new Map(news.filter(x => x.src === s.name).map(x => [x.id, x]));
   const out = [];
-  const from = s.lang === 'ur' ? 'urdu' : 'english', to = s.lang === 'ur' ? 'english' : 'urdu';
   for (const m of entries) {
     const b = m[0];
     const title = clean(tag(b, 'title'));
     const link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
     if (!title || !link) continue;
     const id = hash(link);
-    if (old.has(id) && old.get(id).v === 3) { out.push(old.get(id)); continue; }
+    const isUr = /[\u0600-\u06FF]/.test(title);
+    const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
+    if (old.has(id) && old.get(id).v === 4) { out.push(old.get(id)); continue; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
     const art = await articleText(link);
@@ -113,10 +114,10 @@ async function refresh(env, cfg, i) {
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || [])[1] || '';
     let img = (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
-    const sum = await summarize(env, title, body, s.lang);
+    const sum = await summarize(env, title, body, isUr ? 'ur' : 'en');
     const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
     const mine = { t: title, s: sum };
-    out.push({ v: 3, img, id, src: s.name, cat: s.cat, link, ts, en: s.lang === 'ur' ? other : mine, ur: s.lang === 'ur' ? mine : other });
+    out.push({ v: 4, img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
   news = news.filter(x => x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
