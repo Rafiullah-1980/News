@@ -34,6 +34,7 @@ main{padding:6px 0 10px}
 body.ur .item h3{font-family:'Noto Nastaliq Urdu',serif;line-height:2}
 .item p{margin:0 0 6px}
 .item a.more{font-size:14px;color:var(--green);font-weight:600}
+.pic{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--adbg);margin-bottom:8px}
 .item .del{float:right;color:var(--red)}
 .ad{display:flex;gap:12px;align-items:center;background:var(--adbg);border:1px dashed var(--mute);padding:12px;margin:10px 0;text-decoration:none}
 .ad img{width:84px;height:64px;object-fit:cover}
@@ -58,7 +59,8 @@ footer{margin-top:28px;padding:16px 0;border-top:1px solid var(--rule);color:var
 #msg{font-size:14px;margin:6px 0;color:var(--green);white-space:pre-wrap}
 .err{color:var(--red)!important}
 body{direction:ltr}body.ur{direction:rtl}
-body.ur .item .del{float:left}
+body.ur .pic{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--adbg);margin-bottom:8px}
+.item .del{float:left}
 </style>
 </head>
 <body>
@@ -138,8 +140,8 @@ function renderFeed(){
   if(!ITEMS.length){if(!$('#feed').querySelector('.err'))$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
   const ads=CFG.ads||[];let k=0;
   $('#feed').innerHTML=ITEMS.map((x,i)=>{
-    const d=(x[L]&&x[L].t)?x[L]:x.en;
-    let h=`<article class="item">${ISADM?`<button class="del" onclick="delNews('${x.id}')">✕</button>`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}</div><h3>${esc(d.t)}</h3><p>${esc(d.s)}</p><a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a></article>`;
+    const d={t:(x[L]&&x[L].t)||x.en.t,s:(x[L]&&x[L].s)||x.en.s};
+    let h=`<article class="item">${ISADM?`<button class="del" onclick="delNews('${x.id}')">✕</button>`:''}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}</div><h3>${esc(d.t)}</h3><p>${esc(d.s)}</p><a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a></article>`;
     if(ads.length>1&&(i+1)%4===0)h+=adHtml(ads[1+(k++%(ads.length-1))]);
     return h;
   }).join('');

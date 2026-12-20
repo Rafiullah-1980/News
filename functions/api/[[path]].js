@@ -49,7 +49,7 @@ async function summarize(env, title, text, lang) {
     try {
       const r = await env.AI.run('@cf/meta/llama-3.1-8b-instruct', {
         messages: [
-          { role: 'system', content: 'You are a news editor. Summarize the story in 2-3 clear, factual sentences (max 60 words). Output only the summary.' },
+          { role: 'system', content: 'You are a news editor. Summarize the news story in at most 2 clear, factual sentences (max 45 words). Ignore menus and navigation text. Output only the summary.' },
           { role: 'user', content: title + '\n' + text.slice(0, 2500) }
         ], max_tokens: 140
       });
@@ -58,19 +58,32 @@ async function summarize(env, title, text, lang) {
   }
   return extract(text || title);
 }
+const bad = t => { const w = t.split(/\s+/); return w.length > 8 && new Set(w).size / w.length < 0.45; };
 async function tr(env, text, from, to) {
-  if (!env.AI || !text) return text;
-  try {
-    const r = await env.AI.run('@cf/meta/m2m100-1.2b', { text: text.slice(0, 900), source_lang: from, target_lang: to });
-    return r.translated_text || text;
-  } catch (e) { return text; }
+  if (!env.AI || !text) return '';
+  const one = async x => {
+    try {
+      const r = await env.AI.run('@cf/meta/m2m100-1.2b', { text: x.slice(0, 500), source_lang: from, target_lang: to });
+      const o = (r && r.translated_text) || '';
+      return o && !bad(o) ? o : '';
+    } catch (e) { return ''; }
+  };
+  let parts = text.split(/(?<=[.!?۔])\s+/);
+  if (parts.length > 2) parts = [parts[0], parts.slice(1).join(' ')];
+  const out = [];
+  for (const p of parts) { const o = await one(p); if (!o) return ''; out.push(o); }
+  return out.join(' ');
 }
 async function articleText(link) {
   try {
     const r = await fetch(link, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' }, signal: AbortSignal.timeout(6000) });
-    const h = await r.text();
-    return [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(m => clean(m[1])).filter(x => x.length > 40).join(' ').slice(0, 2500);
-  } catch (e) { return ''; }
+    const raw = await r.text();
+    const img = (raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image/i) || [])[1] || '';
+    const h = raw.replace(/<(nav|header|footer|aside|script|style|noscript)[\s\S]*?<\/\1>/gi, ' ');
+    const text = [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(m => clean(m[1]))
+      .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x)).join(' ').slice(0, 2500);
+    return { text, img };
+  } catch (e) { return { text: '', img: '' }; }
 }
 
 async function refresh(env, cfg, i) {
@@ -91,15 +104,19 @@ async function refresh(env, cfg, i) {
     const link = clean(tag(b, 'link') || (b.match(/<link[^>]*href="([^"]+)"/) || [])[1] || '');
     if (!title || !link) continue;
     const id = hash(link);
-    if (old.has(id)) { out.push(old.get(id)); continue; }
+    if (old.has(id) && old.get(id).v === 3) { out.push(old.get(id)); continue; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
-    let body = await articleText(link);
+    const art = await articleText(link);
+    let body = art.text;
     if (body.length < 200) body = desc;
+    const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || [])[1] || '';
+    let img = (art.img || rssImg).replace(/&amp;/g, '&');
+    if (!/^https?:\/\//.test(img)) img = '';
     const sum = await summarize(env, title, body, s.lang);
     const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
     const mine = { t: title, s: sum };
-    out.push({ id, src: s.name, cat: s.cat, link, ts, en: s.lang === 'ur' ? other : mine, ur: s.lang === 'ur' ? mine : other });
+    out.push({ v: 3, img, id, src: s.name, cat: s.cat, link, ts, en: s.lang === 'ur' ? other : mine, ur: s.lang === 'ur' ? mine : other });
   }
   news = news.filter(x => x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
