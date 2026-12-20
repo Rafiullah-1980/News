@@ -116,6 +116,38 @@ async function articleText(link) {
   } catch (e) { return { text: '', img: '' }; }
 }
 
+async function ingest(env, b) {
+  const src = String(b.src || '').trim().slice(0, 40);
+  if (!src) return { error: 'src is required' };
+  const cat = b.cat === 'country' ? 'country' : 'international';
+  let news = (await env.NEWS.get('news', 'json')) || [];
+  const have = new Set(news.map(x => x.id));
+  const out = [];
+  N = 2;
+  for (const it of (b.items || []).slice(0, 6)) {
+    if (N > 38) break;
+    const link = String(it.link || ''), title = clean(String(it.title || '')).slice(0, 300);
+    if (!/^https?:\/\//.test(link) || !title) continue;
+    const id = hash(link);
+    if (have.has(id)) continue;
+    const isUr = /[\u0600-\u06FF]/.test(title);
+    const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
+    const body = clean(String(it.text || '')).slice(0, 2500);
+    const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, isUr ? 'ur' : 'en');
+    const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
+    const mine = { t: title, s: sum };
+    let img = String(it.img || '');
+    if (!/^https?:\/\//.test(img)) img = '';
+    const ts = Math.min(Number(it.ts) || Date.now(), Date.now());
+    out.push({ v: 4, ext: true, img, id, src, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
+  }
+  news = news.concat(out).sort((a, b) => b.ts - a.ts);
+  let k = 0;
+  news = news.filter(x => !(x.src === src && !x.own && ++k > 20)).slice(0, 400);
+  await env.NEWS.put('news', JSON.stringify(news));
+  return { ok: true, added: out.length };
+}
+
 async function refresh(env, cfg, i) {
   const s = cfg.sources[i];
   if (!s) return { error: 'No such source' };
@@ -126,7 +158,7 @@ async function refresh(env, cfg, i) {
   const xml = await r.text();
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)].slice(0, n);
   let news = (await env.NEWS.get('news', 'json')) || [];
-  const old = new Map(news.filter(x => !x.own && x.src === s.name).map(x => [x.id, x]));
+  const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
   let partial = false;
   for (const m of entries) {
@@ -141,18 +173,18 @@ async function refresh(env, cfg, i) {
     if (old.has(id) && old.get(id).v === 4) { out.push(old.get(id)); continue; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
-    const art = await articleText(link);
+    const art = link.includes('news.google.com') ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || [])[1] || '';
     let img = (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
-    const sum = await summarize(env, title, body, isUr ? 'ur' : 'en');
+    const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, isUr ? 'ur' : 'en');
     const other = { t: await tr(env, title, from, to), s: await tr(env, sum, from, to) };
     const mine = { t: title, s: sum };
     out.push({ v: 4, img, id, src: s.name, cat: s.cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
-  news = news.filter(x => x.own || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  news = news.filter(x => x.own || x.ext || x.src !== s.name).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   await env.NEWS.put('news', JSON.stringify(news));
   return { ok: true, source: s.name, count: out.length, partial };
 }
@@ -197,6 +229,11 @@ async function handle({ request, env }) {
     return J(await refresh(env, cfg, i));
   }
 
+  if (path === 'ingest') {
+    if (!env.INGEST_KEY || request.headers.get('x-key') !== env.INGEST_KEY) return J({ error: 'forbidden' }, 403);
+    return J(await ingest(env, body));
+  }
+
   if (!path.startsWith('admin/')) return J({ error: 'Not found' }, 404);
   const tok = (request.headers.get('authorization') || '').replace('Bearer ', '');
   if (!await okToken(env, tok)) return J({ error: 'Login required' }, 401);
@@ -210,7 +247,7 @@ async function handle({ request, env }) {
       links: (body.links || []).filter(x => x.title && x.url)
     };
     await env.NEWS.put('cfg', JSON.stringify(c));
-    return J({ ok: true });
+    return J({ ok: true, saved: c.sources.length });
   }
   if (path === 'admin/refresh') {
     try { return J(await refresh(env, cfg, +body.i)); } catch (e) { return J({ error: String(e.message || e) }, 500); }
