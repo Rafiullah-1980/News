@@ -26,6 +26,7 @@ const DEF = {
 let N = 0; // subrequest counter (free plan limit is 50)
 let BUSY = 0; // time the current background run started (stops two timer calls overlapping)
 const withT = (p, ms, label) => Promise.race([p, new Promise((_, rj) => setTimeout(() => rj(new Error((label || 'call') + ' timed out')), ms))]);
+const contactOf = (cfg, env) => (cfg.settings && cfg.settings.contactEmail) || env.ADMIN_EMAIL || 'drrafiullahtajazai@gmail.com';
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 // Story order shown on the site: pinned stories first, then newest / random / mixed sources / source order
 function arrange(list, cfg) {
@@ -37,7 +38,11 @@ function arrange(list, cfg) {
   let r;
   if (mode === 'random') r = shuffle(rest);
   else if (mode === 'source') r = rest.slice().sort((a, b) => rank(a.src) - rank(b.src) || byTs(a, b));
-  else if (mode === 'mix') {
+  else if (mode === 'shufsrc') { // sources in a random order on every visit, each source's stories together
+    const g = {};
+    for (const x of rest.slice().sort(byTs)) (g[x.src] = g[x.src] || []).push(x);
+    r = shuffle(Object.keys(g)).flatMap(n => g[n]);
+  } else if (mode === 'mix') {
     const g = {};
     for (const x of rest.slice().sort(byTs)) (g[x.src] = g[x.src] || []).push(x);
     const keys = Object.keys(g).sort((a, b) => rank(a) - rank(b));
@@ -322,7 +327,7 @@ async function handle(ctx) {
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
   const body = request.method === 'POST' ? await request.json().catch(() => ({})) : {};
 
-  if (path === 'config') return J({ settings: cfg.settings, ads: cfg.ads, links: cfg.links, reviews: (await env.NEWS.get('reviews', 'json')) || {} });
+  if (path === 'config') return J({ settings: cfg.settings, contact: contactOf(cfg, env), ads: cfg.ads, links: cfg.links, reviews: (await env.NEWS.get('reviews', 'json')) || {} });
 
   if (path === 'news') {
     const cat = url.searchParams.get('cat') || 'latest';
@@ -372,10 +377,10 @@ async function handle(ctx) {
   const tok = (request.headers.get('authorization') || '').replace('Bearer ', '');
   if (!await okToken(env, tok)) return J({ error: 'Login required' }, 401);
 
-  if (path === 'admin/cfg') { const cr = await env.NEWS.get('rot', 'json'); return J({ ...cfg, cron: cr && typeof cr === 'object' ? cr : null }); }
+  if (path === 'admin/cfg') { const cr = await env.NEWS.get('rot', 'json'); return J({ ...cfg, contact: contactOf(cfg, env), cron: cr && typeof cr === 'object' ? cr : null }); }
   if (path === 'admin/save') {
     const c = {
-      settings: { siteName: String(body.settings?.siteName || 'Khabar Hub'), siteNameUr: String(body.settings?.siteNameUr || 'خبر ہب'), order: ['newest', 'random', 'mix', 'source'].includes(body.settings?.order) ? body.settings.order : 'newest' },
+      settings: { siteName: String(body.settings?.siteName || 'Khabar Hub'), siteNameUr: String(body.settings?.siteNameUr || 'خبر ہب'), order: ['newest', 'random', 'shufsrc', 'mix', 'source'].includes(body.settings?.order) ? body.settings.order : 'newest', contactEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.settings?.contactEmail || '').trim()) ? String(body.settings.contactEmail).trim().slice(0, 120) : '' },
       sources: (body.sources || []).filter(x => x.name && x.url).map(x => ({ name: x.name, url: x.url, cat: x.cat === 'international' ? 'international' : 'country', lang: x.lang === 'ur' ? 'ur' : 'en', count: Math.min(Math.max(+x.count || 3, 1), 8) })),
       ads: (body.ads || []).filter(x => x.title || x.img),
       links: (body.links || []).filter(x => x.title && x.url)
