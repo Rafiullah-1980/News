@@ -82,7 +82,7 @@ def article(url):
     body = re.sub(r"<(nav|header|footer|aside|script|style|noscript)[\s\S]*?</\1>", " ", h, flags=re.I)
     paras = [clean(p) for p in re.findall(r"<p[^>]*>([\s\S]*?)</p>", body, re.I)]
     paras = [p for p in paras if len(p) > 60 and re.search(r'[.!?"”۔]$', p) and not JUNK.search(p)]
-    text = " ".join(paras)[:2500]
+    text = " ".join(paras)[:4500]
     d = meta(h, "og:description")
     if len(text) < 120 and len(d) > len(text):
         text = d
