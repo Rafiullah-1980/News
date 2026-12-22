@@ -209,6 +209,111 @@ async function ingest(env, b, cfg) {
   return { ok: true, added: out.length };
 }
 
+const TGRE = /^https?:\/\/(?:www\.)?(?:t|telegram)\.me\/(?:s\/)?([A-Za-z0-9_]{4,})\/?(?:\?.*)?$/i;
+function detectLang(t) { // guesses the language of a headline; 'english' when unsure
+  t = String(t || '');
+  const n = t.replace(/[\s\d.,;:!?'"()\-\u2013\u2014]/g, '').length || 1, c = re => (t.match(re) || []).length;
+  if (c(/[\u0600-\u06FF]/g) > n * 0.3) {
+    if (/[\u067C\u0681\u0685\u0689\u0693\u0696\u069A\u06BC\u06D0\u06CD]/.test(t)) return 'pashto';
+    if (/[\u0679\u0688\u0691\u06BA\u06BE\u06C1\u06D2\u06D4]/.test(t)) return 'urdu';
+    if (/[\u0629\u0643\u0649\u064A]/.test(t)) return 'arabic';
+    if (/\u0647/.test(t)) return /[\u06CC\u06A9\u067E\u0686\u06AF\u0698]/.test(t) ? 'persian' : 'arabic';
+    return 'urdu';
+  }
+  if (c(/[\u0400-\u04FF]/g) > n * 0.3) return /[\u0454\u0456\u0457\u0491]/.test(t) ? 'ukrainian' : 'russian';
+  if (c(/[\u0900-\u097F]/g) > n * 0.3) return 'hindi';
+  if (c(/[\u0980-\u09FF]/g) > n * 0.3) return 'bengali';
+  if (c(/[\u0B80-\u0BFF]/g) > n * 0.3) return 'tamil';
+  if (c(/[\u0E00-\u0E7F]/g) > n * 0.3) return 'thai';
+  if (c(/[\u0370-\u03FF]/g) > n * 0.3) return 'greek';
+  if (c(/[\u0590-\u05FF]/g) > n * 0.3) return 'hebrew';
+  if (c(/[\uAC00-\uD7AF]/g) > n * 0.3) return 'korean';
+  if (c(/[\u3040-\u30FF]/g) > 0) return 'japanese';
+  if (c(/[\u4E00-\u9FFF]/g) > n * 0.3) return 'chinese';
+  const w = t.toLowerCase().match(/[a-z\u00e0-\u00ff\u011f\u0131\u015f]+/g) || [];
+  const words = {
+    english: 'the and of to in is for on with as by at from that this are was has have will said',
+    turkish: 've bir bu i\u00e7in ile da de olarak \u00e7ok gibi daha ancak olan son yeni',
+    french: 'le la les des est une un du dans pour que qui sur avec par au aux et',
+    spanish: 'el los las de que y en un una por con para del se su es',
+    german: 'der die das und ist nicht mit den von zu auf ein eine f\u00fcr im',
+    portuguese: 'o os de que em um uma com n\u00e3o para por do da dos',
+    italian: 'il lo gli di che per con una del della sono',
+    indonesian: 'yang dan di ini itu untuk dengan dari pada adalah'
+  };
+  let best = 'english', top = 0, en = 0;
+  for (const k in words) {
+    const set = new Set(words[k].split(' ')), sc = w.filter(x => set.has(x)).length;
+    if (k === 'english') en = sc; else if (sc > top) { top = sc; best = k; }
+  }
+  if (top >= 2 && top > en) return best;
+  if (top === 0 && en === 0) {
+    if (/[\u011f\u015f\u0131]/.test(t)) return 'turkish';
+    if (/[\u00f1\u00bf\u00a1]/.test(t)) return 'spanish';
+    if (/\u00df/.test(t)) return 'german';
+  }
+  return 'english';
+}
+function tgFeed(html) { // public channel preview page (t.me/s/name) -> small RSS feed, newest first
+  const E = t => String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const items = [];
+  for (const b of html.split('tgme_widget_message_wrap').slice(1)) {
+    const post = (b.match(/data-post="([^"]+)"/) || [])[1];
+    const tx = (b.match(/class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)<\/div>/) || [])[1];
+    const dt = (b.match(/<time[^>]*datetime="([^"]+)"/) || [])[1];
+    if (!post || !tx) continue;
+    const lines = tx.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').split('\n').map(l => clean(l)).filter(Boolean);
+    if (!lines.length) continue;
+    let title = lines[0];
+    if (title.length > 110) title = title.slice(0, 110).replace(/\s+\S*$/, '') + '\u2026';
+    const ph = (b.match(/tgme_widget_message_(?:photo_wrap|video_thumb|roundvideo_thumb)[^>]*background-image:\s*url\(['"]?([^'")]+)/) || [])[1];
+    const d = new Date(dt || Date.now());
+    items.push('<item><title>' + E(title) + '</title><link>https://t.me/' + E(post) + '</link><pubDate>' + (isNaN(d) ? new Date() : d).toUTCString() + '</pubDate><description>' + E(lines.join(' ')) + '</description>' + (ph ? '<media:thumbnail url="' + E(ph) + '"/>' : '') + '</item>');
+  }
+  return items.length ? '<rss><channel>' + items.reverse().join('') + '</channel></rss>' : '';
+}
+let LLMERR = '';
+const LLMS = ['@cf/google/gemma-3-12b-it', '@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/mistralai/mistral-small-3.1-24b-instruct'];
+const numsOf = t => String(t || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 0x660).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 0x6F0).replace(/\u066B/g, '.').replace(/(\d)[,\u066C](?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) || [];
+async function llmTranslate(env, title, sum, L) { // one careful AI call per story: headline + summary into English and/or Urdu
+  if (!env.AI) { LLMERR = 'no AI binding'; return null; }
+  const names = { EN_TITLE: 'English headline', EN_SUMMARY: 'English summary', UR_TITLE: 'Urdu headline', UR_SUMMARY: 'Urdu summary' };
+  const labels = (L === 'english' ? [] : ['EN_TITLE', 'EN_SUMMARY']).concat(L === 'urdu' ? [] : ['UR_TITLE', 'UR_SUMMARY']);
+  const sys = [
+    "You are a senior news editor and professional translator working for a news website.",
+    "Translate the news item the user gives you.",
+    "Rules:",
+    "1. Translate the MEANING into natural, fluent, idiomatic news language, the way a native journalist would write it. Never translate word for word; rebuild sentences so they read naturally.",
+    "2. Never add, remove or change any fact. Keep every number, date, time, amount, name, place, organisation, rank and quotation exactly as in the source.",
+    "3. Write names of people and places in their standard form in the target language (for Urdu use the usual Urdu news spelling).",
+    "4. The headline must stay short and headline-like. The summary must stay about as long as the source summary.",
+    "5. If a part is empty, leave it empty. No explanations, notes, quotation marks or markdown.",
+    "Reply with exactly these labelled lines and nothing else:"
+  ].concat(labels.map(k => k + ": <" + names[k] + ">")).join("\n");
+  const user = "Source language: " + L + " (detected automatically, it may be wrong)\nTITLE: " + title + "\nSUMMARY: " + (sum || "(empty)");
+  const want = numsOf(title + ' ' + sum);
+  const good = (o, isEn) => {
+    if (!o.t || o.t.length > 300 || (sum && !o.s)) return false;
+    const okScript = isEn ? (lat(o.t) > 0 && ara(o.t) <= lat(o.t) * 0.3 && ara(o.s) <= lat(o.s) * 0.3 + 3) : (ara(o.t) > 0 && lat(o.t) <= ara(o.t) * 0.3 && lat(o.s) <= ara(o.s) * 0.3 + 3);
+    if (!okScript) return false;
+    const have = new Set(numsOf(o.t + ' ' + o.s));
+    return want.every(x => have.has(x)); // every number in the source must survive the translation
+  };
+  for (const model of LLMS) {
+    try {
+      N++;
+      const r = await Promise.race([env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 900, temperature: 0.1 }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 25000))]);
+      const txt = String((r && (r.response || (r.result && r.result.response) || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '');
+      const got = {};
+      const marks = [...txt.matchAll(/^[\s*#>_-]*(EN_TITLE|EN_SUMMARY|UR_TITLE|UR_SUMMARY)[\s*_]*[:\uFF1A][\s*_]*/gm)];
+      marks.forEach((m, k) => { got[m[1]] = txt.slice(m.index + m[0].length, k + 1 < marks.length ? marks[k + 1].index : txt.length).replace(/\s+/g, ' ').trim().replace(/^["'\u201C*_]+|["'\u201D*_]+$/g, '').trim(); });
+      const en = { t: got.EN_TITLE || '', s: got.EN_SUMMARY || '' }, ur = { t: got.UR_TITLE || '', s: got.UR_SUMMARY || '' };
+      if ((L === 'english' || good(en, true)) && (L === 'urdu' || good(ur, false))) return { en, ur, model };
+      LLMERR = model.split('/').pop() + ': answer rejected (format, language or numbers)';
+    } catch (e) { LLMERR = model.split('/').pop() + ': ' + String((e && e.message) || e).slice(0, 60); }
+  }
+  return null;
+}
 async function refresh(env, cfg, i, opt = {}) {
   const s = cfg.sources[i];
   if (!s) return { error: 'No such source' };
@@ -218,7 +323,12 @@ async function refresh(env, cfg, i, opt = {}) {
   const isFeed = t => /<(item|entry)[\s>]/.test(t);
   const bingPic = u => u.replace(/&amp;/g, '&').replace(/^http:\/\//, 'https://') + (/bing\.com\/th/.test(u) ? '&w=800&h=450&c=14' : '');
   let xml = '', code = 0, gerr = '', derr = '', feedUrl = '', viaG = false, viaB = false, gn = s.url.includes('news.google.com');
-  try { const r = await fetch(s.url, UAH()); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
+  const tgm = s.url.match(TGRE);
+  try { const r = await fetch(tgm ? 'https://t.me/s/' + tgm[1] : s.url, tgm ? { headers: { 'user-agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36' }, signal: AbortSignal.timeout(8000) } : UAH()); code = r.status; if (r.ok) xml = await r.text(); } catch (e) { code = 'network error'; }
+  if (tgm) {
+    xml = tgFeed(xml);
+    if (!xml) return { error: s.name + ': no posts found at t.me/s/' + tgm[1] + ' (status ' + code + '). The channel must be public with web preview on.' };
+  }
   if (!isFeed(xml) && !gn && code === 200) { // got a web page, not a feed: look for the site's RSS feed
     const cands = [];
     for (const m of xml.matchAll(/<link[^>]+>/gi)) {
@@ -266,7 +376,7 @@ async function refresh(env, cfg, i, opt = {}) {
   let news = (await env.NEWS.get('news', 'json')) || [];
   const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
-  let partial = false, fresh = 0;
+  let partial = false, fresh = 0, llmModel = '', llmFail = 0;
   const t0 = Date.now(), budget = opt.budget || 20000; // stop starting new stories after this many ms; the next call continues
   for (const m of entries) {
     if (N > 38) { partial = true; break; }
@@ -277,8 +387,6 @@ async function refresh(env, cfg, i, opt = {}) {
     if (viaB) { const mm = link.match(/[?&]url=([^&]+)/); if (mm) { try { link = decodeURIComponent(mm[1]); } catch (e) { } } }
     if (!title || !link) continue;
     const id = hash(link);
-    const isUr = ara(title) > lat(title);
-    const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     const prev = old.get(id);
     if (prev && prev.v >= 5) {
       const o = old.get(id);
@@ -289,17 +397,32 @@ async function refresh(env, cfg, i, opt = {}) {
     if (fresh >= 1 && Date.now() - t0 > budget) { partial = true; break; }
     const desc = clean(tag(b, 'description') || tag(b, 'summary') || tag(b, 'content'));
     const ts = Date.parse(tag(b, 'pubDate') || tag(b, 'published') || tag(b, 'updated')) || Date.now();
-    const art = (viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
+    const art = (tgm || viaB || link.includes('news.google.com')) ? { text: '', img: '' } : await articleText(link);
     let body = art.text;
     if (body.length < 200) body = desc;
     if (gn && !viaB) body = '';
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || b.match(/<News:Image>\s*([^<\s]+)/i) || [])[1] || '';
     let img = viaB && !art.img ? bingPic(rssImg) : (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
-    const [sum, tTitle] = await Promise.all([body.length < 120 ? Promise.resolve(body.startsWith(title.slice(0, 30)) ? '' : body) : summarize(env, title, body, isUr ? 'ur' : 'en'), tr(env, title, from, to)]);
-    const other = { t: tTitle, s: await tr(env, sum, from, to) };
+    const L = detectLang(title + ' ' + body.slice(0, 200));
+    const sum = body.length < 120 ? (body.startsWith(title.slice(0, 30)) ? '' : body) : await summarize(env, title, body, L === 'english' ? 'en' : 'ur');
     const mine = { t: title, s: sum };
-    out.push({ v: 5, added: Date.now(), img, id, src: s.name, cat: s.cat, link, ts, ...(prev && prev.pin ? { pin: true } : {}), ...(prev && prev.hide ? { hide: true } : {}), en: isUr ? other : mine, ur: isUr ? mine : other });
+    let enV, urV;
+    const ai = await llmTranslate(env, title, sum, L);
+    if (ai) { llmModel = ai.model; enV = L === 'english' ? mine : ai.en; urV = L === 'urdu' ? mine : ai.ur; }
+    else { // AI translator unavailable or its answer was rejected: use the older translator
+      llmFail++;
+      const to = L === 'english' ? 'urdu' : 'english';
+      const other = { t: await tr(env, title, L, to), s: await tr(env, sum, L, to) };
+      if (L === 'english') { enV = mine; urV = other; }
+      else if (L === 'urdu') { enV = other; urV = mine; }
+      else {
+        enV = other.t ? other : mine;
+        urV = other.t ? { t: await tr(env, other.t, 'english', 'urdu'), s: await tr(env, other.s, 'english', 'urdu') } : mine;
+        if (!urV.t) urV = mine;
+      }
+    }
+    out.push({ v: 5, added: Date.now(), img, id, src: s.name, cat: s.cat, link, ts, ...(prev && prev.pin ? { pin: true } : {}), ...(prev && prev.hide ? { hide: true } : {}), en: enV, ur: urV });
     fresh++;
   }
   const outIds = new Set(out.map(x => x.id)); // keep this source's earlier stories on the site; they expire by the 30-hour rule
@@ -308,7 +431,7 @@ async function refresh(env, cfg, i, opt = {}) {
   news = news.filter(x => !outIds.has(x.id)).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
   news = await purge(env, news, cfg);
   if (fresh > 0 || needStamp || news.length !== before) await env.NEWS.put('news', JSON.stringify(news)); // skip the KV write when nothing changed (free plan allows 1000 writes a day)
-  return { ok: true, source: s.name + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: fresh, partial };
+  return { ok: true, source: s.name + (tgm ? ' (Telegram channel)' : '') + (llmModel ? ' [translated by ' + llmModel.split('/').pop() + (llmFail ? ', ' + llmFail + ' used the old method' : '') + ']' : llmFail ? ' [AI translator failed: ' + LLMERR + '; old method used]' : '') + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: fresh, partial };
 }
 
 export async function onRequest(ctx) {
