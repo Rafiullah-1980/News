@@ -6,7 +6,7 @@ export async function onRequestGet({ request, env }) {
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
   const own = prune((await env.NEWS.get('news', 'json')) || [], cfg).filter(x => x.own && !x.hide);
   const row = (loc, ts) => `  <url><loc>${loc}</loc>${ts ? `<lastmod>${new Date(ts).toISOString().slice(0, 10)}</lastmod>` : ''}</url>`;
-  const rows = [row(origin + '/')];
+  const rows = [row(origin + '/'), row(origin + '/about'), row(origin + '/privacy')];
   for (const x of own) {
     rows.push(row(`${origin}/s/${encodeURIComponent(x.id)}`, x.ts));
     rows.push(row(`${origin}/s/${encodeURIComponent(x.id)}?l=ur`, x.ts));
