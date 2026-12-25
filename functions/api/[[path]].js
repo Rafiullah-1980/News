@@ -434,6 +434,8 @@ async function refresh(env, cfg, i, opt = {}) {
   return { ok: true, source: s.name + (tgm ? ' (Telegram channel)' : '') + (llmModel ? ' [translated by ' + llmModel.split('/').pop() + (llmFail ? ', ' + llmFail + ' used the old method' : '') + ']' : llmFail ? ' [AI translator failed: ' + LLMERR + '; old method used]' : '') + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: fresh, partial };
 }
 
+export { prune, DEF };
+
 export async function onRequest(ctx) {
   try { return await handle(ctx); } catch (e) { return J({ error: String((e && e.message) || e).slice(0, 300) }, 500); }
 }
@@ -463,9 +465,14 @@ async function handle(ctx) {
   }
 
   if (path === 'login') {
+    // basic limit: 5 wrong tries from one address, then wait 15 minutes
+    const fk = 'fail:' + (request.headers.get('cf-connecting-ip') || 'unknown');
+    const fails = +(await env.NEWS.get(fk)) || 0;
+    if (fails >= 5) return J({ error: 'Too many wrong tries. Wait 15 minutes.' }, 429);
     const email = (env.ADMIN_EMAIL || 'drrafiullahtajazai@gmail.com').toLowerCase();
     if (env.ADMIN_PASSWORD && String(body.email || '').trim().toLowerCase() === email && body.password === env.ADMIN_PASSWORD)
       return J({ token: await mkToken(env) });
+    await env.NEWS.put(fk, String(fails + 1), { expirationTtl: 900 });
     await new Promise(r => setTimeout(r, 800));
     return J({ error: 'Wrong email or password' }, 401);
   }
