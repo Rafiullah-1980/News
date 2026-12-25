@@ -37,6 +37,7 @@ ${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:car
 ${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}<p>${esc(d.s)}</p>
 ${x.own ? '' : `<p><small>${ur ? 'یہ خلاصہ مصنوعی ذہانت سے تیار کیا گیا ہو سکتا ہے۔' : 'This summary may be AI-generated.'}</small></p>`}
 ${link ? `<p><a href="${esc(link)}" rel="noopener">${ur ? 'مکمل خبر پڑھیں' : 'Read full story at the source'}</a></p>` : ''}
+<p><a href="https://wa.me/?text=${encodeURIComponent(d.t + '\n' + self)}" rel="noopener" style="display:inline-block;background:#0b5d3b;color:#fff;padding:8px 18px;border-radius:4px;text-decoration:none">${ur ? 'واٹس ایپ پر شیئر کریں' : 'Share on WhatsApp'}</a></p>
 <p><a href="${esc(base + (ur ? '' : '?l=ur'))}">${ur ? 'English' : 'اردو'}</a></p></article>`;
   return new Response(page(head, body), { headers });
 }

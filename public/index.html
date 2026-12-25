@@ -277,6 +277,23 @@ function cronLine(){
   const stale=Date.now()-c.ts>36e5;
   return `<div class="cronline${stale||!c.ok?' err':''}">Automatic update: last ran ${ago(c.ts)} · ${esc(c.source)} ${c.ok?'('+c.count+' new'+(c.partial?', more waiting':'')+')':'✗ '+esc(c.error)}${stale?' · ⚠ no update for over an hour, check the timer':''}</div>`;
 }
+function botEditor(){
+  const b=ADM.bot||(ADM.bot={});
+  const inp=(f,label,ph)=>`<small>${label}</small><div class="row"><input data-k="bot" data-f="${f}" value="${esc(b[f])}" placeholder="${ph}" style="flex:1 1 100%"></div>`;
+  const num=(f,label,lo,hi)=>`<label style="flex:1 1 120px"><small>${label}</small><input type="number" min="${lo}" max="${hi}" data-k="bot" data-f="${f}" value="${esc(b[f])}" style="width:100%"></label>`;
+  const sel=(f,label,opts)=>`<label style="flex:1 1 160px"><small>${label}</small><select data-k="bot" data-f="${f}" style="width:100%">${opts.map(([v,t])=>`<option value="${v}" ${b[f]===v?'selected':''}>${t}</option>`).join('')}</select></label>`;
+  return `<h4>Bot filter (phone bot)</h4>
+  <div class="row">${sel('on','Bot',[['yes','On'],['no','Off']])}${sel('approval','Publish',[['no','Automatically'],['yes','Wait for my approval (hidden)']])}</div>
+  <div class="row">${num('national','National per run',0,6)}${num('international','International per run',0,6)}${num('maxAge','Maximum age (hours)',1,30)}</div>
+  <small>At most 6 stories per run. Separate words and names with commas. Empty means no filter.</small><br>
+  ${inp('topics','Topics to search','education, engineering, economy')}
+  ${inp('places','Places (national news)','Pakistan, Khyber Pakhtunkhwa, Islamabad')}
+  ${inp('include','Must include at least one of','HEC, IIUI, university')}
+  ${inp('blockWords','Block words','')}
+  ${inp('trusted','Trusted publishers only','Dawn, BBC, Reuters')}
+  ${inp('blocked','Blocked publishers','')}
+  ${inp('telegram','Public Telegram channels (add :international for world news)','channelname, other:international')}`;
+}
 function panel(){
   const s=ADM.settings||{};
   show(`<h3>${T[L].admin}</h3>
@@ -287,7 +304,7 @@ function panel(){
   <h4>Order of stories on the site</h4>
   <div class="row"><select data-k="settings" data-f="order">${[['newest','Newest first'],['random','Random stories (reshuffled on every visit)'],['shufsrc','Random source order (stories grouped by source)'],['mix','Mixed sources (each source takes turns)'],['source','By source order (use ↑ ↓ on the sources below)']].map(([v,t])=>`<option value="${v}" ${(s.order||'newest')===v?'selected':''}>${t}</option>`).join('')}</select></div>
   <small>Pinned stories (📌 on each story) always stay on top. 👁 hides a story from visitors.</small>
-  ${editor('sources')}${editor('ads')}${editor('links')}
+  ${botEditor()}${editor('sources')}${editor('ads')}${editor('links')}
   <h4>Add your own news</h4>
   <div class="row"><select id="pc"><option value="country">country</option><option value="international">international</option></select><input id="ps" placeholder="Source name (default: Editor)"></div>
   <div class="row"><input id="pt" placeholder="Title (English or Urdu)"></div>

@@ -23,6 +23,24 @@ const DEF = {
   ]
 };
 
+// Phone bot settings (edited in Admin)
+const BOTDEF = { on: 'yes', national: 3, international: 3, maxAge: 12, approval: 'no', topics: '', places: '', include: '', blockWords: '', trusted: '', blocked: '', telegram: '' };
+function cleanBot(b) {
+  const o = { ...BOTDEF, ...(b || {}) };
+  const num = (v, d, lo, hi) => Number.isFinite(+v) && v !== '' ? Math.min(Math.max(Math.round(+v), lo), hi) : d;
+  const r = { on: o.on === 'no' ? 'no' : 'yes', approval: o.approval === 'yes' ? 'yes' : 'no', national: num(o.national, 3, 0, 6), international: num(o.international, 3, 0, 6), maxAge: num(o.maxAge, 12, 1, 30) };
+  for (const k of ['topics', 'places', 'include', 'blockWords', 'trusted', 'blocked', 'telegram']) r[k] = String(o[k] || '').slice(0, 600);
+  return r;
+}
+// tell IndexNow search engines (Bing and others) about a new page; the key file is in /public
+const INDEXNOW_KEY = '22953f509f2b5ed2d16d67493acdf458';
+// optional Telegram sharing: works only when both secrets are set in Cloudflare
+async function announce(env, origin, id, title) {
+  const page = origin + '/s/' + id;
+  const jobs = [page, page + '?l=ur'].map(u => fetch('https://api.indexnow.org/indexnow?url=' + encodeURIComponent(u) + '&key=' + INDEXNOW_KEY, { signal: AbortSignal.timeout(8000) }));
+  if (env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT) jobs.push(fetch('https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/sendMessage', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT, text: title + '\n' + page }), signal: AbortSignal.timeout(8000) }));
+  await Promise.allSettled(jobs);
+}
 let N = 0; // subrequest counter (free plan limit is 50)
 let BUSY = 0; // time the current background run started (stops two timer calls overlapping)
 const withT = (p, ms, label) => Promise.race([p, new Promise((_, rj) => setTimeout(() => rj(new Error((label || 'call') + ' timed out')), ms))]);
@@ -179,7 +197,6 @@ async function articleText(link) {
 async function ingest(env, b, cfg) {
   const src = String(b.src || '').trim().slice(0, 40);
   if (!src) return { error: 'src is required' };
-  const cat = b.cat === 'country' ? 'country' : 'international';
   let news = (await env.NEWS.get('news', 'json')) || [];
   const have = new Set(news.map(x => x.id));
   const out = [];
@@ -190,6 +207,9 @@ async function ingest(env, b, cfg) {
     if (!/^https?:\/\//.test(link) || !title) continue;
     const id = hash(link);
     if (have.has(id)) continue;
+    // each item may carry its own publisher name and section
+    const from_ = String(it.src || '').trim().slice(0, 40) || src;
+    const cat = (it.cat || b.cat) === 'country' ? 'country' : 'international';
     const isUr = /[\u0600-\u06FF]/.test(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     const body = clean(String(it.text || '')).slice(0, 4500);
@@ -199,11 +219,11 @@ async function ingest(env, b, cfg) {
     let img = String(it.img || '');
     if (!/^https?:\/\//.test(img)) img = '';
     const ts = Math.min(Number(it.ts) || Date.now(), Date.now());
-    out.push({ v: 5, ext: true, added: Date.now(), img, id, src, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
+    out.push({ ...(it.hide === true ? { hide: true } : {}), v: 5, ext: true, added: Date.now(), img, id, src: from_, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
   }
   news = news.concat(out).sort((a, b) => b.ts - a.ts);
-  let k = 0;
-  news = news.filter(x => !(x.src === src && !x.own && ++k > 20)).slice(0, 400);
+  const per = {};
+  news = news.filter(x => x.own || !x.ext || (per[x.src] = (per[x.src] || 0) + 1) <= 20).slice(0, 400);
   news = await purge(env, news, cfg);
   await env.NEWS.put('news', JSON.stringify(news));
   return { ok: true, added: out.length };
@@ -503,17 +523,24 @@ async function handle(ctx) {
     return J(await ingest(env, body, cfg));
   }
 
+  if (path === 'bot') { // settings and existing stories, for the phone bot
+    if (!env.INGEST_KEY || request.headers.get('x-key') !== env.INGEST_KEY) return J({ error: 'forbidden' }, 403);
+    const all = (await env.NEWS.get('news', 'json')) || [];
+    return J({ bot: cleanBot(cfg.bot), titles: all.map(x => (x.en && x.en.t) || (x.ur && x.ur.t) || ''), links: all.map(x => x.link).filter(Boolean) });
+  }
+
   if (!path.startsWith('admin/')) return J({ error: 'Not found' }, 404);
   const tok = (request.headers.get('authorization') || '').replace('Bearer ', '');
   if (!await okToken(env, tok)) return J({ error: 'Login required' }, 401);
 
-  if (path === 'admin/cfg') { const cr = await env.NEWS.get('rot', 'json'); return J({ ...cfg, contact: contactOf(cfg, env), cron: cr && typeof cr === 'object' ? cr : null }); }
+  if (path === 'admin/cfg') { const cr = await env.NEWS.get('rot', 'json'); return J({ ...cfg, bot: cleanBot(cfg.bot), contact: contactOf(cfg, env), cron: cr && typeof cr === 'object' ? cr : null }); }
   if (path === 'admin/save') {
     const c = {
       settings: { siteName: String(body.settings?.siteName || 'Khabar Hub'), siteNameUr: String(body.settings?.siteNameUr || 'خبر ہب'), order: ['newest', 'random', 'shufsrc', 'mix', 'source'].includes(body.settings?.order) ? body.settings.order : 'newest', contactEmail: /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(body.settings?.contactEmail || '').trim()) ? String(body.settings.contactEmail).trim().slice(0, 120) : '' },
       sources: (body.sources || []).filter(x => x.name && x.url).map(x => ({ name: x.name, url: x.url, cat: x.cat === 'international' ? 'international' : 'country', lang: x.lang === 'ur' ? 'ur' : 'en', count: Math.min(Math.max(+x.count || 3, 1), 8) })),
       ads: (body.ads || []).filter(x => x.title || x.img),
-      links: (body.links || []).filter(x => x.title && x.url)
+      links: (body.links || []).filter(x => x.title && x.url),
+      bot: cleanBot(body.bot || cfg.bot)
     };
     await env.NEWS.put('cfg', JSON.stringify(c));
     const all = (await env.NEWS.get('news', 'json')) || [];
@@ -550,6 +577,7 @@ async function handle(ctx) {
     const item = { v: 5, own: true, img, id, src: String(body.src || 'Editor').slice(0, 40), cat: body.cat === 'international' ? 'international' : 'country', link, ts: Date.now(), en: isUr ? other : mine, ur: isUr ? mine : other };
     const news = [item, ...((await env.NEWS.get('news', 'json')) || [])].slice(0, 400);
     await env.NEWS.put('news', JSON.stringify(news));
+    ctx.waitUntil(announce(env, url.origin, id, title).catch(() => { }));
     return J({ ok: true, translated: !!other.t });
   }
   if (path === 'admin/critique') {

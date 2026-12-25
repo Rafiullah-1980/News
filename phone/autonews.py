@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""Find national and international headlines automatically and Telegram and send them to your site.
+All filters are set on your site: Admin > Bot filter. Uses the same INGEST_KEY as tolo.py and gnews.py.
+
+Once:              python ~/news/phone/autonews.py
+Every 30 minutes:  python ~/news/phone/autonews.py --every 30     (stop with Ctrl+C)
+Preview only:      python ~/news/phone/autonews.py --test
+"""
+import json, os, re, sys, time, html, urllib.request, urllib.error, urllib.parse
+from datetime import datetime
+import xml.etree.ElementTree as ET
+from email.utils import parsedate_to_datetime
+
+SITE = "https://true-news.pages.dev"
+CONF = os.path.expanduser("~/.tolo.json")
+SEEN = os.path.expanduser("~/.autonews_seen.json")
+UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
+GN = "https://news.google.com/rss/"
+PK = "hl=en-PK&gl=PK&ceid=PK:en"
+US = "hl=en-US&gl=US&ceid=US:en"
+
+
+def get(url):
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    with urllib.request.urlopen(req, timeout=25) as r:
+        return r.read()
+
+
+def api(conf, path, payload=None):
+    req = urllib.request.Request(
+        conf.get("site", SITE) + "/api/" + path,
+        data=json.dumps(payload).encode() if payload else None,
+        headers={"Content-Type": "application/json", "x-key": conf["key"], "User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=150) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return {"error": "HTTP %d %s" % (e.code, e.read()[:150].decode("utf-8", "replace"))}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+def listed(text):
+    return [x.strip() for x in re.split(r"[,\u060c\n]", text or "") if x.strip()]
+
+
+def has(text, terms):
+    return any(re.search(r"(?<!\w)%s(?!\w)" % re.escape(t), text, re.I) for t in terms)
+
+
+def words(t):
+    return set(re.findall(r"\w{4,}", t.lower()))
+
+
+def similar(a, b):
+    x, y = words(a), words(b)
+    return bool(x and y) and len(x & y) / min(len(x), len(y)) >= 0.6
+
+
+def feeds(cfg):
+    def any_of(items):
+        return "(" + " OR ".join('"%s"' % i for i in items) + ")"
+
+    def search(q, region):
+        return GN + "search?q=" + urllib.parse.quote(q + " when:2d") + "&" + region
+
+    topics, places = listed(cfg["topics"]), listed(cfg["places"])
+    out = {}
+    if topics or places:
+        q = [any_of(places or ["Pakistan"])] + ([any_of(topics)] if topics else [])
+        out["country"] = search(" ".join(q), PK)
+    else:
+        out["country"] = GN + "headlines/section/geo/Pakistan?" + PK
+    out["international"] = search(any_of(topics), US) if topics else GN + "headlines/section/topic/WORLD?" + US
+    return out
+
+
+def from_google(xml, cat, cfg):
+    trusted, blocked = listed(cfg["trusted"]), listed(cfg["blocked"])
+    out = []
+    for it in ET.fromstring(xml).iter("item"):
+        title = html.unescape(it.findtext("title") or "").strip()
+        link = (it.findtext("link") or "").strip()
+        src = (it.findtext("source") or "").strip()
+        if not src and " - " in title:
+            src = title.rsplit(" - ", 1)[1]
+        if src and title.endswith(" - " + src):
+            title = title[: -len(src) - 3].strip()
+        try:
+            ts = parsedate_to_datetime(it.findtext("pubDate")).timestamp()
+        except Exception:
+            continue
+        if not src or len(title.split()) < 4:
+            continue
+        if has(src, blocked) or (trusted and not has(src, trusted)):
+            continue
+        out.append({"title": title, "link": link, "src": src[:40], "cat": cat,
+                    "text": "", "img": "", "ts": int(ts * 1000)})
+    return out
+
+
+def from_telegram(page, name, cat):
+    def plain(x):
+        return re.sub(r"[ \t]+", " ", html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", x)))).strip()
+
+    out = []
+    for b in page.split("tgme_widget_message_wrap")[1:]:
+        post = re.search(r'data-post="([^"]+)"', b)
+        text = re.search(r'class="tgme_widget_message_text[^"]*"[^>]*>([\s\S]*?)</div>', b)
+        when = re.search(r'<time[^>]*datetime="([^"]+)"', b)
+        if not (post and text and when):
+            continue
+        lines = [l.strip() for l in plain(text.group(1)).split("\n") if l.strip()]
+        if not lines or len(lines[0].split()) < 4:
+            continue
+        title = lines[0] if len(lines[0]) <= 110 else lines[0][:110].rsplit(" ", 1)[0] + "..."
+        ts = datetime.fromisoformat(when.group(1).replace("Z", "+00:00")).timestamp()
+        out.append({"title": title, "link": "https://t.me/" + post.group(1), "src": (name + " (Telegram)")[:40],
+                    "cat": cat, "text": " ".join(lines)[:4000], "img": "", "ts": int(ts * 1000)})
+    return out[::-1]   # newest first
+
+
+def collect(cfg, known_links, known_titles, now):
+    include, block = listed(cfg["include"]), listed(cfg["blockWords"])
+    left = {"country": cfg["national"], "international": cfg["international"]}
+    pools = []   # Telegram channels first, then Google News
+    for entry in listed(cfg["telegram"]):
+        entry = re.sub(r"^(https?://)?(www\.)?(t|telegram)\.me/(s/)?|^@", "", entry)
+        name, _, sec = entry.partition(":")
+        name = name.strip("/ ")
+        if not re.fullmatch(r"\w{4,}", name):
+            continue
+        cat = "international" if sec.strip().lower().startswith("int") else "country"
+        try:
+            page = get("https://t.me/s/" + name).decode("utf-8", "replace")
+            pools.append((from_telegram(page, name, cat), 2))
+        except Exception as e:
+            print("Telegram", name, "- could not read:", e)
+    for cat, url in feeds(cfg).items():
+        if not left[cat]:
+            continue
+        try:
+            pools.append((from_google(get(url), cat, cfg), 6))
+        except Exception as e:
+            print(cat, "- could not read Google News:", e)
+    batch, titles, used = [], list(known_titles), set()
+    for found, limit in pools:
+        taken = 0
+        for i in found:
+            text = i["title"] + " " + i["text"]
+            if taken >= limit or len(batch) >= 6 or not left[i["cat"]]:
+                continue
+            if now - i["ts"] / 1000 > cfg["maxAge"] * 3600 or not i["link"].startswith("http"):
+                continue
+            if (include and not has(text, include)) or has(text, block):
+                continue
+            if i["link"] in known_links or any(similar(i["title"], t) for t in titles):
+                continue
+            if "news.google" in i["link"] and (i["cat"], i["src"]) in used:
+                continue   # one story per publisher in each section
+            used.add((i["cat"], i["src"]))
+            titles.append(i["title"])
+            batch.append(i)
+            left[i["cat"]] -= 1
+            taken += 1
+    return batch
+
+
+def load(path, default):
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return default
+
+
+def run(test):
+    conf = load(CONF, {})
+    if not conf.get("key"):
+        conf["key"] = input("Paste your INGEST_KEY: ").strip()
+        with open(CONF, "w") as f:
+            json.dump(conf, f)
+        os.chmod(CONF, 0o600)
+    site = api(conf, "bot")
+    if site.get("error") or "bot" not in site:
+        print("Cannot read bot settings:", site.get("error", "unexpected reply"))
+        return
+    cfg = site["bot"]
+    if cfg["on"] != "yes":
+        print("Bot is switched off in Admin.")
+        return
+    seen = load(SEEN, [])
+    batch = collect(cfg, {s[0] for s in seen} | set(site["links"]),
+                    [s[1] for s in seen] + site["titles"], time.time())
+    for i in batch:
+        print(" +", i["cat"], "|", i["src"], "|", i["title"][:70])
+    if not batch or test:
+        print("Nothing new." if not batch else "Test only, nothing sent.")
+        return
+    if cfg["approval"] == "yes":
+        for i in batch:
+            i["hide"] = True
+    res = api(conf, "ingest", {"src": "Google News", "items": batch})
+    if res.get("error"):
+        print("Site said:", res["error"])
+        return
+    print("Added to site:", res.get("added"), "(hidden, approve in Admin)" if cfg["approval"] == "yes" else "")
+    seen += [[i["link"], i["title"]] for i in batch]
+    with open(SEEN, "w") as f:
+        json.dump(seen[-400:], f)
+
+
+if __name__ == "__main__":
+    test = "--test" in sys.argv
+    mins = 0
+    if "--every" in sys.argv:
+        k = sys.argv.index("--every") + 1
+        mins = max(15, int(sys.argv[k])) if k < len(sys.argv) else 30
+    while True:
+        print(time.strftime("%H:%M"), "checking...")
+        run(test)
+        if not mins:
+            break
+        time.sleep(mins * 60)
