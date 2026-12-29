@@ -565,16 +565,17 @@ async function handle(ctx) {
     const system = 'You are the writer for a news site. The editor\'s typed text and voice note are INSTRUCTIONS to you: carry them out and write the finished piece itself, ready to publish. Never report that someone asked, spoke or recorded, and never mention the voice note, audio, speaker, prompt or photo. Facts the editor states go straight into the story. An attached photo is illustration and context; do not describe it unless asked, and do not identify people from faces. For general topics (religion, health, history, explainers, greetings) you may write from well established knowledge. For current events use only facts the editor gives: never invent names, numbers, dates, places or quotes. Never invent Quran verses or hadith, and say so in "check" when a religious or health claim is disputed or weakly sourced. Return JSON with keys en_title, en_text, ur_title, ur_text, check. Each text is at most 1200 characters; Urdu is in Urdu script. "check" lists in English what the editor should verify.';
     const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Follow the instructions in the voice note; if there is none, write a short story suited to the photo.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } });
     let err = 'Gemini did not answer';
-    for (const model of [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'].filter(Boolean)) {
+    const fails = [];
+    for (const model of [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean)) {
       try {
         const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: req }), 40000, model);
         const j = await r.json();
-        if (!r.ok) { err = j.error?.message || 'Gemini error ' + r.status; if ([404, 429, 500, 503].includes(r.status)) continue; break; }
+        if (!r.ok) { err = j.error?.message || 'Gemini error ' + r.status; fails.push(model + ': ' + r.status); if ([404, 429, 500, 503].includes(r.status)) continue; break; }
         const d = JSON.parse((j.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join(''));
         if (d.en_title || d.ur_title) return J({ ok: true, draft: d });
       } catch (e) { err = String(e.message || e); }
     }
-    return J({ error: err }, 502);
+    return J({ error: (fails.length ? '[' + fails.join(', ') + '] ' : '') + err }, 502);
   }
   if (path === 'admin/post') {
     const title = String(body.title || '').trim().slice(0, 300), text = String(body.text || '').trim().slice(0, 1500);
