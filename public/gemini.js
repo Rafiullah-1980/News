@@ -5,7 +5,7 @@ function geminiEditor() {
   gImg = gAud = '';
   const full = 'style="flex:1 1 100%"';
   return `<h4>Gemini help</h4>
-  <div class="row"><textarea id="gq" rows="3" ${full} placeholder="What happened? English or Urdu"></textarea></div>
+  <div class="row"><textarea id="gq" rows="3" ${full} placeholder="Tell Gemini what to write, in English or Urdu"></textarea></div>
   <div class="bar"><button id="gmic" onclick="gMic()">🎤 Record</button>
     <button onclick="$('#gcam').click()">📷 Take photo</button>
     <button onclick="$('#ggal').click()">🖼 Choose photo</button>
@@ -16,6 +16,8 @@ function geminiEditor() {
   <div class="bar"><button class="pri" id="ggo" onclick="gWrite()">Write draft</button></div>
   <div id="gmsg" role="status"></div>
   <div id="gdraft" hidden>
+    <div id="gdimg"></div>
+    <div class="bar"><button onclick="$('#ggal').click()">Change picture</button></div>
     <div class="row"><input id="get" placeholder="English title"></div>
     <div class="row"><textarea id="gex" rows="5" ${full} maxlength="1500"></textarea></div>
     <div class="row"><input id="gut" dir="rtl" placeholder="اردو سرخی"></div>
@@ -30,6 +32,7 @@ function geminiEditor() {
 const gSay = t => { const e = $('#gmsg'); if (e) e.textContent = t; };
 
 function gShow() {
+  $('#gdimg').innerHTML = gImg ? `<img src="${gImg}" alt="Story picture" style="max-width:100%;max-height:260px;border-radius:6px">` : '';
   $('#gprev').innerHTML = (gImg ? `<img src="${gImg}" alt="Selected photo" style="width:96px;height:96px;object-fit:cover;border-radius:6px">` : '') +
     (gAud ? `<audio controls src="${gAud}" style="display:block;max-width:100%"></audio>` : '');
 }
