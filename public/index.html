@@ -50,6 +50,7 @@ body.ur .item h3{font-family:'Noto Nastaliq Urdu',serif;line-height:2}
 .adm button{padding:2px 8px}
 .item.hid{opacity:.5}
 .sum{margin:0 0 4px}
+.sum{white-space:pre-line}
 .sum.clamp{display:-webkit-box;-webkit-line-clamp:4;line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
 .tg{border:0;background:none;color:var(--green);font-weight:600;font-size:14px;padding:2px 0 6px;cursor:pointer}
 .contactbar{text-align:center;margin:26px 0 0}
@@ -170,7 +171,11 @@ function renderAds(){const a=(CFG.ads||[])[0];$('#adtop').innerHTML=a?adHtml(a):
 function renderFeed(){
   if(!ITEMS.length){if(!$('#feed').querySelector('.err'))$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
   const ads=CFG.ads||[];let k=0;
-  $('#feed').innerHTML=ITEMS.map((x,i)=>{
+  // Urdu view lists only stories that really have Urdu text; the rest stay in English view
+  const ur=s=>/[\u0600-\u06FF]/.test(s||'');
+  const list=L==='ur'?ITEMS.filter(x=>x.ur&&ur(x.ur.t)&&(!x.ur.s||ur(x.ur.s))):ITEMS;
+  if(!list.length){$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
+  $('#feed').innerHTML=list.map((x,i)=>{
     const d={t:(x[L]&&x[L].t)||x.en.t,s:(x[L]&&x[L].s)||x.en.s};
     const adm=ISADM?`<div class="adm"><button class="${x.pin?'on':''}" title="${x.pin?'Unpin':'Pin to top'}" onclick="flagNews('${x.id}','pin',${!x.pin})">📌</button><button class="${x.hide?'on':''}" title="${x.hide?'Show on site':'Hide from site'}" onclick="flagNews('${x.id}','hide',${!x.hide})">${x.hide?'🚫':'👁'}</button><button class="del" title="Delete" onclick="delNews('${x.id}')">✕</button></div>`:'';
     let h=`<article class="item${x.hide?' hid':''}">${adm}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}${x.pin?' · 📌':''}${x.hide?' · hidden':''}</div><h3><a href="/s/${esc(x.id)}${L==='ur'?'?l=ur':''}" style="text-decoration:none">${esc(d.t)}</a></h3>${d.s?`<div class="sumbox"><p class="sum clamp">${esc(d.s)}</p><button class="tg" hidden onclick="tgSum(this)">${T[L].more}</button></div>`:''}${x.link?`<a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a>`:''}${x.crit?`<details class="crit"><summary>⚖ ${T[L].crit}</summary><p>${esc(x.crit[L]||x.crit.en)}</p><small>${T[L].disc}</small></details>`:''}${ISADM?`<button onclick="genCrit('${x.id}',this)">${x.crit?'↻ ':''}${T[L].gen}</button>`:''}</article>`;
@@ -310,7 +315,7 @@ function panel(){
   <h4>Add your own news</h4>
   <div class="row"><select id="pc"><option value="country">country</option><option value="international">international</option></select><input id="ps" placeholder="Source name (default: Editor)"></div>
   <div class="row"><input id="pt" placeholder="Title (English or Urdu)"></div>
-  <div class="row"><textarea id="px" rows="4" maxlength="1500" placeholder="Summary, max 1500 characters (optional)" style="flex:1 1 100%"></textarea></div>
+  <div class="row"><textarea id="px" rows="4" maxlength="8000" placeholder="Summary, max 8000 characters (optional)" style="flex:1 1 100%"></textarea></div>
   <div class="row"><input id="pl" placeholder="Link to full story (optional)"><input id="pu" placeholder="Image URL (optional)"></div>
   <div class="row"><input id="pf" type="file" accept="image/*"></div>
   <div class="bar"><button class="pri" onclick="postNews()">Publish news</button></div>

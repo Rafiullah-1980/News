@@ -19,9 +19,9 @@ function geminiEditor() {
     <div id="gdimg"></div>
     <div class="bar"><button onclick="$('#ggal').click()">Change picture</button></div>
     <div class="row"><input id="get" placeholder="English title"></div>
-    <div class="row"><textarea id="gex" rows="5" ${full} maxlength="1500"></textarea></div>
+    <div class="row"><textarea id="gex" rows="5" ${full} maxlength="8000"></textarea></div>
     <div class="row"><input id="gut" dir="rtl" placeholder="اردو سرخی"></div>
-    <div class="row"><textarea id="gux" dir="rtl" rows="5" ${full} maxlength="1500"></textarea></div>
+    <div class="row"><textarea id="gux" dir="rtl" rows="5" ${full} maxlength="8000"></textarea></div>
     <small id="gchk"></small>
     <div class="row"><select id="gcat"><option value="country">country</option><option value="international">international</option></select>
       <label><input type="checkbox" id="guse" checked> Show the photo with the story</label></div>
@@ -110,8 +110,8 @@ async function gPublish() {
   const main = en.t ? en : ur, other = en.t ? ur : null;
   if (!main.t) return gSay('A title is required');
   if (gGen && $('#guse').checked) { // tell readers the picture is not a photograph
-    if (en.t) en.s = (en.s.slice(0, 1470) + '\n(AI illustration)').trim();
-    if (ur.t) ur.s = (ur.s.slice(0, 1470) + '\n(تصویر: مصنوعی ذہانت)').trim();
+    if (en.t) en.s = (en.s.slice(0, 7970) + '\n(AI illustration)').trim();
+    if (ur.t) ur.s = (ur.s.slice(0, 7970) + '\n(تصویر: مصنوعی ذہانت)').trim();
   }
   $('#gpub').disabled = true; gSay('Publishing…');
   const j = await api('admin/post', { cat: v('gcat'), src: 'Editor', title: main.t, text: main.s, other, imgData: $('#guse').checked ? gImg : '' });

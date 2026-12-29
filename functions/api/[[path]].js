@@ -575,15 +575,15 @@ async function handle(ctx) {
     const media = [body.image, body.audio].map(d => /^data:((?:image\/jpeg|audio\/wav));base64,(.+)$/.exec(d || '')).filter(Boolean)
       .map(m => ({ inlineData: { mimeType: m[1], data: m[2] } }));
     if (!prompt && !media.length) return J({ error: 'Type, record or add a photo first' }, 400);
-    const system = 'You are the writer for a news site. The editor\'s typed text and voice note are INSTRUCTIONS to you: carry them out and write the finished piece itself, ready to publish. Never report that someone asked, spoke or recorded, and never mention the voice note, audio, speaker, prompt or photo. Facts the editor states go straight into the story. An attached photo is illustration and context; do not describe it unless asked, and do not identify people from faces. For general topics (religion, health, history, explainers, greetings) you may write from well established knowledge. For current events use only facts the editor gives: never invent names, numbers, dates, places or quotes. Never invent Quran verses or hadith, and say so in "check" when a religious or health claim is disputed or weakly sourced. Return JSON with keys en_title, en_text, ur_title, ur_text, check, image_prompt. Each text is at most 1200 characters; Urdu is in Urdu script. "check" lists in English what the editor should verify. "image_prompt" is an empty string unless the editor asks for a picture to be made; then it is a short English description of a generic illustration with no text or lettering, no real or identifiable people, no prophets or holy figures, and nothing that could pass as a photo of an actual event.';
-    const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Follow the instructions in the voice note; if there is none, write a short story suited to the photo.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } });
+    const system = 'You are the writer for a news site. The editor\'s typed text and voice note are INSTRUCTIONS to you: carry them out and write the finished piece itself, ready to publish. Never report that someone asked, spoke or recorded, and never mention the voice note, audio, speaker, prompt or photo. Facts the editor states go straight into the story. An attached photo is illustration and context; do not describe it unless asked, and do not identify people from faces. For general topics (religion, health, history, explainers, greetings) you may write from well established knowledge. For current events use only facts the editor gives: never invent names, numbers, dates, places or quotes. Never invent Quran verses or hadith, and say so in "check" when a religious or health claim is disputed or weakly sourced. Return JSON with keys en_title, en_text, ur_title, ur_text, check, image_prompt. Follow the length and style the editor asks for. If none is asked, write 150 to 250 words. For a long, detailed or "article" request, write 600 to 900 words in each language, in 6 or more paragraphs separated by blank lines, with full explanation and background, without padding or invented facts. en_text and ur_text must be complete versions of each other. Urdu is in Urdu script. "check" lists in English what the editor should verify. "image_prompt" is an empty string unless the editor asks for a picture to be made; then it is a short English description of a generic illustration with no text or lettering, no real or identifiable people, no prophets or holy figures, and nothing that could pass as a photo of an actual event.';
+    const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Follow the instructions in the voice note; if there is none, write a short story suited to the photo.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 32768 } });
     let err = 'Gemini did not answer';
     const fails = [];
     const models = [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean);
     for (const [n, model] of [...models, ...models.slice(-2)].entries()) { // the last two get a second try after a pause
       if (n === models.length) await new Promise(ok => setTimeout(ok, 3000));
       try {
-        const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: req }), 40000, model);
+        const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: req }), 90000, model);
         const j = await r.json();
         if (!r.ok) { err = j.error?.message || 'Gemini error ' + r.status; fails.push(model + ': ' + r.status); if ([404, 429, 500, 503].includes(r.status)) continue; break; }
         const d = JSON.parse((j.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join(''));
@@ -616,13 +616,13 @@ async function handle(ctx) {
     return J({ error: (fails.length ? '[' + fails.join(', ') + '] ' : '') + err }, 502);
   }
   if (path === 'admin/post') {
-    const title = String(body.title || '').trim().slice(0, 300), text = String(body.text || '').trim().slice(0, 1500);
+    const title = String(body.title || '').trim().slice(0, 300), text = String(body.text || '').trim().slice(0, 8000);
     if (!title) return J({ error: 'Title is required' }, 400);
     const isUr = /[\u0600-\u06FF]/.test(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     N = 0;
     const given = body.other && String(body.other.t || '').trim(); // Gemini drafts arrive with both languages
-    const other = given ? { t: given.slice(0, 300), s: String(body.other.s || '').trim().slice(0, 1500) } : { t: await tr(env, title, from, to), s: text ? await tr(env, text, from, to) : '' };
+    const other = given ? { t: given.slice(0, 300), s: String(body.other.s || '').trim().slice(0, 8000) } : { t: await tr(env, title, from, to), s: text ? await tr(env, text, from, to) : '' };
     const mine = { t: title, s: text };
     const id = 'o' + Date.now().toString(36);
     let img = '';
