@@ -1,8 +1,8 @@
 // Admin "Gemini help": prompt / voice / photo -> editable draft -> publish
-let gImg = '', gAud = '', gRec = null;
+let gImg = '', gAud = '', gRec = null, gGen = false; // gGen: picture was made by AI
 
 function geminiEditor() {
-  gImg = gAud = '';
+  gImg = gAud = ''; gGen = false;
   const full = 'style="flex:1 1 100%"';
   return `<h4>Gemini help</h4>
   <div class="row"><textarea id="gq" rows="3" ${full} placeholder="Tell Gemini what to write, in English or Urdu"></textarea></div>
@@ -39,12 +39,13 @@ function gShow() {
 
 async function gPhoto(el) {
   gImg = await readImg(el.files[0]);
+  gGen = false;
   el.value = '';
   gShow();
 }
 
 function gClear() {
-  gImg = gAud = '';
+  gImg = gAud = ''; gGen = false;
   $('#gq').value = '';
   $('#gdraft').hidden = true;
   gShow(); gSay('');
@@ -92,14 +93,15 @@ async function gMic() {
 async function gWrite() {
   if (gRec) return gSay('Stop the recording first');
   $('#ggo').disabled = true; gSay('Gemini is writing…');
-  const j = await api('admin/gemini', { prompt: $('#gq').value, image: gImg, audio: gAud });
+  const j = await api('admin/gemini', { prompt: $('#gq').value, image: gGen ? '' : gImg, audio: gAud });
   $('#ggo').disabled = false;
   if (j.error) return gSay(j.error);
   const d = j.draft;
   [['get', d.en_title], ['gex', d.en_text], ['gut', d.ur_title], ['gux', d.ur_text]].forEach(([i, x]) => $('#' + i).value = x || '');
   $('#gchk').textContent = d.check ? 'Check before publishing: ' + [].concat(d.check).join('; ') : '';
+  if (j.image) { gImg = j.image; gGen = true; gShow(); }
   $('#gdraft').hidden = false;
-  gSay('Draft ready. Read and edit it, then publish.');
+  gSay('Draft ready. Read and edit it, then publish.' + (j.imageError ? ' Picture failed: ' + j.imageError : ''));
 }
 
 async function gPublish() {
@@ -107,6 +109,10 @@ async function gPublish() {
   const en = { t: v('get'), s: v('gex') }, ur = { t: v('gut'), s: v('gux') };
   const main = en.t ? en : ur, other = en.t ? ur : null;
   if (!main.t) return gSay('A title is required');
+  if (gGen && $('#guse').checked) { // tell readers the picture is not a photograph
+    if (en.t) en.s = (en.s.slice(0, 1470) + '\n(AI illustration)').trim();
+    if (ur.t) ur.s = (ur.s.slice(0, 1470) + '\n(تصویر: مصنوعی ذہانت)').trim();
+  }
   $('#gpub').disabled = true; gSay('Publishing…');
   const j = await api('admin/post', { cat: v('gcat'), src: 'Editor', title: main.t, text: main.s, other, imgData: $('#guse').checked ? gImg : '' });
   $('#gpub').disabled = false;

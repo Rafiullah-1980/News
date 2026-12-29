@@ -562,7 +562,7 @@ async function handle(ctx) {
     const media = [body.image, body.audio].map(d => /^data:((?:image\/jpeg|audio\/wav));base64,(.+)$/.exec(d || '')).filter(Boolean)
       .map(m => ({ inlineData: { mimeType: m[1], data: m[2] } }));
     if (!prompt && !media.length) return J({ error: 'Type, record or add a photo first' }, 400);
-    const system = 'You are the writer for a news site. The editor\'s typed text and voice note are INSTRUCTIONS to you: carry them out and write the finished piece itself, ready to publish. Never report that someone asked, spoke or recorded, and never mention the voice note, audio, speaker, prompt or photo. Facts the editor states go straight into the story. An attached photo is illustration and context; do not describe it unless asked, and do not identify people from faces. For general topics (religion, health, history, explainers, greetings) you may write from well established knowledge. For current events use only facts the editor gives: never invent names, numbers, dates, places or quotes. Never invent Quran verses or hadith, and say so in "check" when a religious or health claim is disputed or weakly sourced. Return JSON with keys en_title, en_text, ur_title, ur_text, check. Each text is at most 1200 characters; Urdu is in Urdu script. "check" lists in English what the editor should verify.';
+    const system = 'You are the writer for a news site. The editor\'s typed text and voice note are INSTRUCTIONS to you: carry them out and write the finished piece itself, ready to publish. Never report that someone asked, spoke or recorded, and never mention the voice note, audio, speaker, prompt or photo. Facts the editor states go straight into the story. An attached photo is illustration and context; do not describe it unless asked, and do not identify people from faces. For general topics (religion, health, history, explainers, greetings) you may write from well established knowledge. For current events use only facts the editor gives: never invent names, numbers, dates, places or quotes. Never invent Quran verses or hadith, and say so in "check" when a religious or health claim is disputed or weakly sourced. Return JSON with keys en_title, en_text, ur_title, ur_text, check, image_prompt. Each text is at most 1200 characters; Urdu is in Urdu script. "check" lists in English what the editor should verify. "image_prompt" is an empty string unless the editor asks for a picture to be made; then it is a short English description of a generic illustration with no text or lettering, no real or identifiable people, no prophets or holy figures, and nothing that could pass as a photo of an actual event.';
     const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Follow the instructions in the voice note; if there is none, write a short story suited to the photo.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } });
     let err = 'Gemini did not answer';
     const fails = [];
@@ -572,7 +572,17 @@ async function handle(ctx) {
         const j = await r.json();
         if (!r.ok) { err = j.error?.message || 'Gemini error ' + r.status; fails.push(model + ': ' + r.status); if ([404, 429, 500, 503].includes(r.status)) continue; break; }
         const d = JSON.parse((j.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join(''));
-        if (d.en_title || d.ur_title) return J({ ok: true, draft: d });
+        if (d.en_title || d.ur_title) {
+          let image = '', imageError = '';
+          if (d.image_prompt) {
+            try {
+              if (!env.AI) throw new Error('Workers AI binding (AI) is missing');
+              const out = await withT(env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: String(d.image_prompt).slice(0, 1500), steps: 4 }), 30000, 'picture');
+              if (out.image) image = 'data:image/jpeg;base64,' + out.image; else imageError = 'no picture returned';
+            } catch (e) { imageError = String(e.message || e); }
+          }
+          return J({ ok: true, draft: d, image, imageError });
+        }
       } catch (e) { err = String(e.message || e); }
     }
     return J({ error: (fails.length ? '[' + fails.join(', ') + '] ' : '') + err }, 502);
