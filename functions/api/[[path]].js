@@ -556,13 +556,34 @@ async function handle(ctx) {
   if (path === 'admin/refresh') {
     try { return J(await refresh(env, cfg, +body.i, { budget: 15000 })); } catch (e) { return J({ error: String(e.message || e) }, 500); }
   }
+  if (path === 'admin/gemini') { // draft a story from a prompt, voice note and/or photo; publishes nothing
+    if (!env.GEMINI_API_KEY) return J({ error: 'Add the GEMINI_API_KEY secret in Cloudflare, then redeploy' }, 500);
+    const prompt = String(body.prompt || '').trim().slice(0, 6000);
+    const media = [body.image, body.audio].map(d => /^data:((?:image\/jpeg|audio\/wav));base64,(.+)$/.exec(d || '')).filter(Boolean)
+      .map(m => ({ inlineData: { mimeType: m[1], data: m[2] } }));
+    if (!prompt && !media.length) return J({ error: 'Type, record or add a photo first' }, 400);
+    const system = 'You are a news desk editor. Write one short news story using ONLY facts found in the editor\'s text, voice note and photo. Never invent names, numbers, dates, places or quotes. Do not identify people from their faces. Attribute unconfirmed claims. Return JSON with keys en_title, en_text, ur_title, ur_text, check. Each text is at most 1200 characters; Urdu is in Urdu script. "check" lists in English what the editor should verify or what is missing.';
+    const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Write the story from the attachment.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } });
+    let err = 'Gemini did not answer';
+    for (const model of [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-2.5-flash'].filter(Boolean)) {
+      try {
+        const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: req }), 40000, model);
+        const j = await r.json();
+        if (!r.ok) { err = j.error?.message || 'Gemini error ' + r.status; if ([404, 429, 500, 503].includes(r.status)) continue; break; }
+        const d = JSON.parse((j.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join(''));
+        if (d.en_title || d.ur_title) return J({ ok: true, draft: d });
+      } catch (e) { err = String(e.message || e); }
+    }
+    return J({ error: err }, 502);
+  }
   if (path === 'admin/post') {
     const title = String(body.title || '').trim().slice(0, 300), text = String(body.text || '').trim().slice(0, 1500);
     if (!title) return J({ error: 'Title is required' }, 400);
     const isUr = /[\u0600-\u06FF]/.test(title);
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     N = 0;
-    const other = { t: await tr(env, title, from, to), s: text ? await tr(env, text, from, to) : '' };
+    const given = body.other && String(body.other.t || '').trim(); // Gemini drafts arrive with both languages
+    const other = given ? { t: given.slice(0, 300), s: String(body.other.s || '').trim().slice(0, 1500) } : { t: await tr(env, title, from, to), s: text ? await tr(env, text, from, to) : '' };
     const mine = { t: title, s: text };
     const id = 'o' + Date.now().toString(36);
     let img = '';
