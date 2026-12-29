@@ -575,11 +575,24 @@ async function handle(ctx) {
         if (d.en_title || d.ur_title) {
           let image = '', imageError = '';
           if (d.image_prompt) {
+            const text = String(d.image_prompt).slice(0, 800);
             try {
               if (!env.AI) throw new Error('Workers AI binding (AI) is missing');
-              const out = await withT(env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: String(d.image_prompt).slice(0, 1500), steps: 4 }), 30000, 'picture');
+              const out = await withT(env.AI.run('@cf/black-forest-labs/flux-1-schnell', { prompt: text, steps: 4 }), 30000, 'picture');
               if (out.image) image = 'data:image/jpeg;base64,' + out.image; else imageError = 'no picture returned';
             } catch (e) { imageError = String(e.message || e); }
+            if (!image && env.POLLINATIONS_KEY) { // backup when Cloudflare's daily allowance is used up
+              try {
+                const r = await withT(fetch('https://gen.pollinations.ai/image/' + encodeURIComponent(text) + '?model=flux&width=1024&height=768', { headers: { authorization: 'Bearer ' + env.POLLINATIONS_KEY } }), 45000, 'Pollinations');
+                const type = (r.headers.get('content-type') || '').split(';')[0];
+                if (!r.ok || !/^image\/(jpeg|png|webp)$/.test(type)) throw new Error('Pollinations ' + r.status);
+                const bytes = new Uint8Array(await r.arrayBuffer());
+                if (bytes.length > 1.5e6) throw new Error('Pollinations picture too large');
+                let bin = '';
+                for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+                image = 'data:' + type + ';base64,' + btoa(bin); imageError = '';
+              } catch (e) { imageError += '; ' + String(e.message || e); }
+            }
           }
           return J({ ok: true, draft: d, image, imageError });
         }
