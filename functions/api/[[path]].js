@@ -149,6 +149,13 @@ async function summarize(env, title, text, lang) {
 const bad = t => { const w = t.split(/\s+/); return w.length > 8 && new Set(w).size / w.length < 0.45; };
 const lat = t => (t.match(/[A-Za-z]/g) || []).length, ara = t => (t.match(/[\u0600-\u06FF]/g) || []).length;
 const okTr = (o, to) => o && !bad(o) && (to === 'urdu' ? lat(o) <= ara(o) * 0.3 : ara(o) <= lat(o) * 0.3);
+async function gem(env, model, system, user) { // Gemini text call, used when Workers AI fails
+  N++;
+  const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: user }] }] }) }), 20000, model);
+  const j = await r.json();
+  if (!r.ok) throw new Error(r.status + ' ' + (j.error?.message || ''));
+  return (j.candidates?.[0]?.content?.parts || []).filter(x => !x.thought).map(x => x.text || '').join('').trim();
+}
 async function tr(env, text, from, to) {
   if (!env.AI || !text) return '';
   const one = async x => {
@@ -163,6 +170,10 @@ async function tr(env, text, from, to) {
         { role: 'system', content: 'Translate the user text into ' + (to === 'urdu' ? 'Urdu' : 'English') + '. Output only the translation.' },
         { role: 'user', content: x.slice(0, 700) }
       ], 400);
+      if (okTr(o, to)) return o;
+    } catch (e) { }
+    if (env.GEMINI_API_KEY) try {
+      const o = await gem(env, 'gemini-3.5-flash-lite', 'Translate the user text into ' + (to === 'urdu' ? 'Urdu' : 'English') + '. Output only the translation.', x.slice(0, 700));
       if (okTr(o, to)) return o;
     } catch (e) { }
     return '';
@@ -319,10 +330,11 @@ async function llmTranslate(env, title, sum, L) { // one careful AI call per sto
     const have = new Set(numsOf(o.t + ' ' + o.s));
     return want.every(x => have.has(x)); // every number in the source must survive the translation
   };
-  for (const model of LLMS) {
+  for (const model of env.GEMINI_API_KEY ? [...LLMS, 'gemini-3.5-flash-lite', 'gemini-3.5-flash'] : LLMS) {
     try {
-      N++;
-      const r = await Promise.race([env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 900, temperature: 0.1 }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 25000))]);
+      const isGem = model.startsWith('gemini');
+      if (!isGem) N++;
+      const r = isGem ? { response: await gem(env, model, sys, user) } : await Promise.race([env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 900, temperature: 0.1 }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 25000))]);
       const txt = String((r && (r.response || (r.result && r.result.response) || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '');
       const got = {};
       const marks = [...txt.matchAll(/^[\s*#>_-]*(EN_TITLE|EN_SUMMARY|UR_TITLE|UR_SUMMARY)[\s*_]*[:\uFF1A][\s*_]*/gm)];
@@ -408,7 +420,8 @@ async function refresh(env, cfg, i, opt = {}) {
     if (!title || !link) continue;
     const id = hash(link);
     const prev = old.get(id);
-    if (prev && prev.v >= 5) {
+    const translated = prev && prev.en?.t && prev.ur?.t && prev.en.t !== prev.ur.t;
+    if (prev && prev.v >= 5 && (translated || (prev.tries || 0) >= 3)) { // untranslated stories get retried
       const o = old.get(id);
       if (!o.img && viaB) { const mi = b.match(/<News:Image>\s*([^<\s]+)/i); if (mi) o.img = bingPic(mi[1]); }
       if (!o.added) o.added = Date.now();
@@ -442,7 +455,7 @@ async function refresh(env, cfg, i, opt = {}) {
         if (!urV.t) urV = mine;
       }
     }
-    out.push({ v: 5, added: Date.now(), img, id, src: s.name, cat: s.cat, link, ts, ...(prev && prev.pin ? { pin: true } : {}), ...(prev && prev.hide ? { hide: true } : {}), en: enV, ur: urV });
+    out.push({ v: 5, added: prev?.added || Date.now(), tries: (prev?.tries || 0) + 1, img, id, src: s.name, cat: s.cat, link, ts, ...(prev && prev.pin ? { pin: true } : {}), ...(prev && prev.hide ? { hide: true } : {}), en: enV, ur: urV });
     fresh++;
   }
   const outIds = new Set(out.map(x => x.id)); // keep this source's earlier stories on the site; they expire by the 30-hour rule
@@ -566,7 +579,9 @@ async function handle(ctx) {
     const req = JSON.stringify({ systemInstruction: { parts: [{ text: system }] }, contents: [{ role: 'user', parts: [{ text: prompt || 'Follow the instructions in the voice note; if there is none, write a short story suited to the photo.' }, ...media] }], generationConfig: { responseMimeType: 'application/json', maxOutputTokens: 8192 } });
     let err = 'Gemini did not answer';
     const fails = [];
-    for (const model of [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean)) {
+    const models = [env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'].filter(Boolean);
+    for (const [n, model] of [...models, ...models.slice(-2)].entries()) { // the last two get a second try after a pause
+      if (n === models.length) await new Promise(ok => setTimeout(ok, 3000));
       try {
         const r = await withT(fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY }, body: req }), 40000, model);
         const j = await r.json();
