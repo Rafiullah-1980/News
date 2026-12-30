@@ -99,6 +99,34 @@ def from_google(xml, cat, cfg):
     return out
 
 
+def details(title):
+    """Google News gives only a headline: find the publisher's page through Bing News and read it."""
+    tidy = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())
+    try:
+        feed = get("https://www.bing.com/news/search?format=rss&q=" + urllib.parse.quote(title))
+        for it in ET.fromstring(feed).iter("item"):
+            if not similar(title, it.findtext("title") or ""):
+                continue
+            link = it.findtext("link") or ""
+            real = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url")
+            text, img = tidy(it.findtext("description") or ""), ""
+            try:
+                page = get(real[0] if real else link).decode("utf-8", "replace")
+                page = re.sub(r"(?is)<(script|style|nav|header|footer|aside)\b.*?</\1>", " ", page)
+                paras = [tidy(p) for p in re.findall(r"(?is)<p\b[^>]*>(.*?)</p>", page)]
+                body = " ".join(p for p in paras if len(p) > 60 and p[-1] in '.!?"\u201d\u06d4')
+                if len(body) > 200:
+                    text = body[:4500]
+                m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page)
+                img = html.unescape(m.group(1)) if m else ""
+            except Exception as e:
+                print("  could not read the article:", e)
+            return text, img
+    except Exception as e:
+        print("  no details found:", e)
+    return "", ""
+
+
 def from_telegram(page, name, cat):
     def plain(x):
         return re.sub(r"[ \t]+", " ", html.unescape(re.sub(r"<[^>]+>", "", re.sub(r"<br\s*/?>", "\n", x)))).strip()
@@ -200,14 +228,22 @@ def run(test):
     if cfg["approval"] == "yes":
         for i in batch:
             i["hide"] = True
-    res = api(conf, "ingest", {"src": "Google News", "items": batch})
-    if res.get("error"):
-        print("Site said:", res["error"])
-        return
-    print("Added to site:", res.get("added"), "(hidden, approve in Admin)" if cfg["approval"] == "yes" else "")
-    seen += [[i["link"], i["title"]] for i in batch]
-    with open(SEEN, "w") as f:
-        json.dump(seen[-400:], f)
+    added = 0
+    for i in batch:
+        if not i["text"]:
+            i["text"], img = details(i["title"])
+            i["img"] = i["img"] or img
+    for k in range(0, len(batch), 2):  # small groups, so the site can finish each one
+        part = batch[k:k + 2]
+        res = api(conf, "ingest", {"src": "Google News", "items": part})
+        if res.get("error"):
+            print("Site said:", res["error"])
+            break
+        added += res.get("added") or 0
+        seen += [[i["link"], i["title"]] for i in part]
+        with open(SEEN, "w") as f:
+            json.dump(seen[-400:], f)
+    print("Added to site:", added, "(hidden, approve in Admin)" if cfg["approval"] == "yes" else "")
 
 
 if __name__ == "__main__":

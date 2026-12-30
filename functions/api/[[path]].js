@@ -148,15 +148,15 @@ const clean = x => (x || '').replace(/<!\[CDATA\[|\]\]>/g, '').replace(/<[^>]+>/
   .replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const tag = (b, n) => { const m = b.match(new RegExp('<' + n + '[^>]*>([\\s\\S]*?)</' + n + '>')); return m ? m[1] : ''; };
 const hash = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); };
-const extract = t => t.split(/(?<=[.!?۔])\s+/).filter(x => !/(facebook|twitter|whatsapp|messenger|linkedin|-->)/i.test(x)).slice(0, 6).join(' ').slice(0, 900);
+const extract = t => t.split(/(?<=[.!?۔])\s+/).filter(x => !/(facebook|twitter|whatsapp|messenger|linkedin|-->)/i.test(x)).slice(0, 12).join(' ').slice(0, 2000);
 
 async function summarize(env, title, text, lang) {
   if (env.AI && lang === 'en') {
     try {
       return await chat(env, [
-        { role: 'system', content: 'You are a news editor. Write a clear, factual summary of the news story in 5 to 7 sentences (about 110 to 150 words): who, what, when, where, why, and the key details or numbers. Use only the text provided. Ignore menus and navigation text. Output only the summary, with no heading.' },
+        { role: 'system', content: 'You are a news editor. Write a clear, factual account of the news story in 10 to 14 sentences (about 220 to 300 words, or less if the source is short, never padded): who, what, when, where, why, background, reactions and the key details and numbers. Use only the text provided. Ignore menus and navigation text. Output only the summary, with no heading.' },
         { role: 'user', content: title + '\n' + text.slice(0, 4500) }
-      ], 420);
+      ], 900);
     } catch (e) { }
   }
   return extract(text || title);
@@ -220,6 +220,22 @@ async function articleText(link) {
   } catch (e) { return { text: '', img: '' }; }
 }
 
+// Headline only? Look the story up in Bing News and read the publisher's page
+const sameStory = (a, b) => { const w = t => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []); const x = w(a), y = w(b); return x.size > 2 && [...x].filter(k => y.has(k)).length >= x.size * 0.6; };
+async function findDetails(title) {
+  try {
+    N++;
+    const r = await fetch('https://www.bing.com/news/search?format=rss&q=' + encodeURIComponent(title), { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' }, signal: AbortSignal.timeout(6000) });
+    for (const m of (await r.text()).matchAll(/<item>([\s\S]*?)<\/item>/g)) {
+      if (!sameStory(title, clean(tag(m[1], 'title')))) continue;
+      let link = clean(tag(m[1], 'link'));
+      const u = link.match(/[?&]url=([^&]+)/); if (u) link = decodeURIComponent(u[1]);
+      const art = await articleText(link);
+      return { text: art.text.length > 200 ? art.text : clean(tag(m[1], 'description')), img: art.img };
+    }
+  } catch (e) { }
+  return { text: '', img: '' };
+}
 async function ingest(env, b, cfg) {
   const src = String(b.src || '').trim().slice(0, 40);
   if (!src) return { error: 'src is required' };
@@ -349,7 +365,7 @@ async function llmTranslate(env, title, sum, L) { // one careful AI call per sto
     try {
       const isGem = model.startsWith('gemini');
       if (!isGem) N++;
-      const r = isGem ? { response: await gem(env, model, sys, user) } : await Promise.race([env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 900, temperature: 0.1 }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 25000))]);
+      const r = isGem ? { response: await gem(env, model, sys, user) } : await Promise.race([env.AI.run(model, { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 2500, temperature: 0.1 }), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 25000))]);
       const txt = String((r && (r.response || (r.result && r.result.response) || (r.choices && r.choices[0] && r.choices[0].message && r.choices[0].message.content))) || '');
       const got = {};
       const marks = [...txt.matchAll(/^[\s*#>_-]*(EN_TITLE|EN_SUMMARY|UR_TITLE|UR_SUMMARY)[\s*_]*[:\uFF1A][\s*_]*/gm)];
@@ -436,7 +452,7 @@ async function refresh(env, cfg, i, opt = {}) {
     const id = hash(link);
     const prev = old.get(id);
     const translated = prev && prev.en?.t && prev.ur?.t && prev.en.t !== prev.ur.t;
-    if (prev && prev.v >= 5 && (translated || (prev.tries || 0) >= 3)) { // untranslated stories get retried
+    if (prev && prev.v >= 5 && ((translated && (prev.en.s || prev.ur.s)) || (prev.tries || 0) >= 3)) { // untranslated stories get retried
       const o = old.get(id);
       if (!o.img && viaB) { const mi = b.match(/<News:Image>\s*([^<\s]+)/i); if (mi) o.img = bingPic(mi[1]); }
       if (!o.added) o.added = Date.now();
@@ -449,6 +465,7 @@ async function refresh(env, cfg, i, opt = {}) {
     let body = art.text;
     if (body.length < 200) body = desc;
     if (gn && !viaB) body = '';
+    if (body.length < 120 && !tgm && N < 30) { const d = await findDetails(title); if (d.text) body = d.text; if (!art.img) art.img = d.img; }
     const rssImg = (b.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)/) || b.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image/) || b.match(/<img[^>]+src=["']([^"']+)/) || b.match(/<News:Image>\s*([^<\s]+)/i) || [])[1] || '';
     let img = viaB && !art.img ? bingPic(rssImg) : (art.img || rssImg).replace(/&amp;/g, '&');
     if (!/^https?:\/\//.test(img)) img = '';
