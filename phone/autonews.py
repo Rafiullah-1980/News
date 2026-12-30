@@ -95,7 +95,8 @@ def from_google(xml, cat, cfg):
         if has(src, blocked) or (trusted and not has(src, trusted)):
             continue
         out.append({"title": title, "link": link, "src": src[:40], "cat": cat,
-                    "text": "", "img": "", "ts": int(ts * 1000)})
+                    "text": "", "img": "", "ts": int(ts * 1000),
+                    "home": (it.find("source").get("url") if it.find("source") is not None else "")})
     return out
 
 
@@ -119,36 +120,79 @@ def read_article(url):
     return body[:4500], html.unescape(m.group(1)) if m else ""
 
 
-def details(item, cfg):
-    """Find a readable article for a headline through Bing News. Returns True if found."""
-    trusted, blocked = listed(cfg["trusted"]), listed(cfg["blocked"])
-    try:
-        feed = get("https://www.bing.com/news/search?format=rss&q=" + urllib.parse.quote(item["title"]))
-        reply = feed.decode("utf-8", "replace")
-        entries = re.findall(r"(?s)<item>(.*?)</item>", reply)  # tolerant: Bing's XML is sometimes broken
-        if not entries:
-            print("  Bing sent no stories. Reply starts:", " ".join(reply.split())[:120])
+def plain_text(x):
+    x = html.unescape((x or "").replace("<![CDATA[", "").replace("]]>", ""))
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", x)).split())
 
-        def tag(block, name):
-            m = re.search(r"(?is)<(?:\w+:)?%s>(.*?)</(?:\w+:)?%s>" % (name, name), block)
-            return html.unescape(m.group(1).replace("<![CDATA[", "").replace("]]>", "")).strip() if m else ""
 
-        found = []
-        for it in entries:
-            if not similar(item["title"], tag(it, "title")):
-                continue
-            src, link = tag(it, "Source"), tag(it, "link")
-            real = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url")
-            if has(src, blocked) or (trusted and not has(src, trusted)):
-                continue
-            found.append((src.lower() != item["src"].lower(), real[0] if real else link, src))
-        for _, url, src in sorted(found)[:3]:  # the same publisher first
-            text, img = read_article(url)
-            if text:
-                item.update(text=text, img=item["img"] or img, link=url, src=(src or item["src"])[:40])
-                return True
-    except Exception as e:
-        print("  search failed:", e)
+SITES = {}  # publisher home page -> [(title, link)], read once per check
+
+
+def page_links(base):
+    """(title, link) pairs from a publisher's own feed and home page."""
+    if base in SITES:
+        return SITES[base]
+    found = []
+
+    def read(url):
+        try:
+            return get(url).decode("utf-8", "replace")
+        except Exception:
+            return ""
+
+    home = read(base)
+    feed_urls = []
+    for tag in re.findall(r"(?i)<link\b[^>]*>", home):
+        href = re.search(r"""href=["']([^"']+)""", tag)
+        if href and re.search(r"(?i)application/(rss|atom)\+xml", tag):
+            feed_urls.append(urllib.parse.urljoin(base, html.unescape(href.group(1))))
+    feed_urls += [urllib.parse.urljoin(base, x) for x in ("/feed", "/rss", "/feeds/home", "/rss.xml")]
+    for url in feed_urls[:6]:
+        for block in re.findall(r"(?s)<(?:item|entry)\b[^>]*>(.*?)</(?:item|entry)>", read(url)):
+            title = re.search(r"(?s)<title\b[^>]*>(.*?)</title>", block)
+            link = re.search(r"(?s)<link\b[^>]*>(.*?)</link>", block)
+            href = re.search(r"""<link\b[^>]*href=["']([^"']+)""", block)
+            url2 = plain_text(link.group(1)) if link else (html.unescape(href.group(1)) if href else "")
+            if title and url2:
+                found.append((plain_text(title.group(1)), url2))
+        if found:
+            break
+    found += anchors(base, home)
+    SITES[base] = found
+    return found
+
+
+def anchors(base, page):
+    pairs = re.findall(r"""(?is)<a\b[^>]*href=["']([^"'#]+)["'][^>]*>(.*?)</a>""", page)
+    return [(plain_text(t), urllib.parse.urljoin(base, html.unescape(u))) for u, t in pairs]
+
+
+def details(item):
+    """Find the headline on the publisher's own site and read the article there."""
+    if "news.google" not in item["link"]:
+        item["text"], img = read_article(item["link"])
+        item["img"] = item["img"] or img
+        return bool(item["text"])
+    base = item.get("home")
+    if not base:
+        return False
+
+    def matches(pairs):
+        return [u for t, u in pairs if len(words(t)) >= 4 and similar(item["title"], t)]
+
+    urls = matches(page_links(base))
+    if not urls:  # many sites have their own search page
+        query = " ".join(item["title"].split()[:8])
+        try:
+            url = urllib.parse.urljoin(base, "/?s=" + urllib.parse.quote(query))
+            urls = matches(anchors(base, get(url).decode("utf-8", "replace")))
+        except Exception:
+            pass
+    for url in list(dict.fromkeys(urls))[:2]:
+        text, img = read_article(url)
+        if text:
+            item.update(text=text, img=item["img"] or img, link=url)
+            return True
     return False
 
 
@@ -193,15 +237,15 @@ def collect(cfg, known_links, known_titles, now):
         if not left[cat]:
             continue
         try:
-            pools.append((from_google(get(url), cat, cfg), 6))
+            pools.append((from_google(get(url), cat, cfg), 20))
         except Exception as e:
             print(cat, "- could not read Google News:", e)
     batch, titles, used = [], list(known_titles), set()
     for found, limit in pools:
         taken = 0
         for i in found:
-            text = i["title"] + " " + i["text"]
-            if taken >= limit or len(batch) >= 6 or not left[i["cat"]]:
+            text = i["title"] + " " + i.get("desc", "") + " " + i["text"]
+            if taken >= limit or not left[i["cat"]]:
                 continue
             if now - i["ts"] / 1000 > cfg["maxAge"] * 3600 or not i["link"].startswith("http"):
                 continue
@@ -243,17 +287,23 @@ def run(test):
         print("Bot is switched off in Admin.")
         return
     seen = load(SEEN, [])
-    batch = collect(cfg, {s[0] for s in seen} | set(site["links"]),
+    many = dict(cfg, national=cfg["national"] * 5, international=cfg["international"] * 5)  # spares: not every site is readable
+    batch = collect(many, {s[0] for s in seen} | set(site["links"]),
                     [s[1] for s in seen] + site["titles"], time.time())
     if not batch:
         print("Nothing new.")
         return
     full, skipped = [], []
+    left = {"country": cfg["national"], "international": cfg["international"]}
+    SITES.clear()
     for i in batch:
+        if not left[i["cat"]] or len(full) >= 6:
+            continue
         key = [i["link"], i["title"]]  # remember the original link, not the article's
-        if len(i["text"]) >= 300 or details(i, cfg):
+        if len(i["text"]) >= 300 or details(i):
             i["key"] = key
             full.append(i)
+            left[i["cat"]] -= 1
             print(" +", i["cat"], "|", i["src"], "|", i["title"][:70], "|", len(i["text"]), "characters")
         else:
             skipped.append(key)
