@@ -212,7 +212,9 @@ async function articleText(link) {
     N++;
     const r = await fetch(link, { headers: { 'user-agent': 'Mozilla/5.0 NewsBot' }, signal: AbortSignal.timeout(6000) });
     const raw = await r.text();
-    const img = (raw.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)/i) || raw.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image/i) || [])[1] || '';
+    const meta = (raw.match(/<meta\b[^>]*(?:property|name)=["'](?:og:image(?::secure_url|:url)?|twitter:image(?::src)?)["'][^>]*>/i) || [])[0] || (raw.match(/<meta\b[^>]*content=["'][^"']+["'][^>]*(?:property|name)=["'](?:og|twitter):image["'][^>]*>/i) || [])[0] || '';
+    let img = ((meta.match(/content=["']([^"']+)/i) || [])[1] || (raw.match(/"image"\s*:\s*(?:\[\s*)?(?:\{[^{}]*?"url"\s*:\s*)?"(https?:[^"]+)"/) || [])[1] || '').replace(/&amp;/g, '&').replace(/\\\//g, '/');
+    if (img) try { img = new URL(img, link).href; } catch (e) { img = ''; }
     const h = raw.replace(/<(nav|header|footer|aside|script|style|noscript)[\s\S]*?<\/\1>/gi, ' ');
     const text = [...h.matchAll(/<p[^>]*>([\s\S]*?)<\/p>/g)].map(m => clean(m[1]))
       .filter(x => x.length > 60 && /[.!?"”۔]$/.test(x) && !bad(x) && !/^(Image (source|caption)|By |Published|Share|Save)/i.test(x) && !/(facebook|twitter|whatsapp|messenger|linkedin|-->)/i.test(x)).join(' ').slice(0, 4500);
@@ -236,6 +238,15 @@ async function findDetails(title) {
   } catch (e) { }
   return { text: '', img: '' };
 }
+// summary translation with a second chance: one Gemini call for the whole text
+async function trSum(env, text, from, to) {
+  let o = await tr(env, text, from, to);
+  if (!o && text && env.GEMINI_API_KEY) try {
+    o = await gem(env, 'gemini-3.5-flash-lite', 'Translate the user text into ' + (to === 'urdu' ? 'Urdu, in Urdu script' : 'English') + '. Output only the translation.', text);
+    if (to === 'urdu' && !/[\u0600-\u06FF]/.test(o)) o = '';
+  } catch (e) { o = ''; }
+  return o;
+}
 async function ingest(env, b, cfg) {
   const src = String(b.src || '').trim().slice(0, 40);
   if (!src) return { error: 'src is required' };
@@ -256,12 +267,22 @@ async function ingest(env, b, cfg) {
     const from = isUr ? 'urdu' : 'english', to = isUr ? 'english' : 'urdu';
     const body = clean(String(it.text || '')).slice(0, 4500);
     const [sum, tTitle] = await Promise.all([body.length < 120 ? Promise.resolve(body.startsWith(title.slice(0, 30)) ? '' : body) : summarize(env, title, body, isUr ? 'ur' : 'en'), tr(env, title, from, to)]);
-    const other = { t: tTitle, s: await tr(env, sum, from, to) };
+    if (!sum) continue; // no headline-only stories, whichever copy of the phone bot sent them
+    const other = { t: tTitle, s: await trSum(env, sum, from, to) };
     const mine = { t: title, s: sum };
     let img = String(it.img || '');
     if (!/^https?:\/\//.test(img)) img = '';
     const ts = Math.min(Number(it.ts) || Date.now(), Date.now());
     out.push({ ...(it.hide === true ? { hide: true } : {}), v: 5, ext: true, added: Date.now(), img, id, src: from_, cat, link, ts, en: isUr ? other : mine, ur: isUr ? mine : other });
+  }
+  // repair a few older stories whose summary never got translated
+  let fixed = 0;
+  for (const x of news) {
+    if (fixed >= 3 || N > 36) break;
+    if (x.own || !x.en || !x.ur || !x.en.s === !x.ur.s) continue;
+    fixed++;
+    if (x.en.s) x.ur.s = await trSum(env, x.en.s, 'english', 'urdu');
+    else x.en.s = await trSum(env, x.ur.s, 'urdu', 'english');
   }
   news = news.concat(out).sort((a, b) => b.ts - a.ts);
   const per = {};

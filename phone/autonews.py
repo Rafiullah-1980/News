@@ -103,6 +103,21 @@ def from_google(xml, cat, cfg):
 PAYWALL = r"(?i)subscribe to (continue|read)|to continue reading|subscribers only|already a subscriber|sign in to (continue|read)"
 
 
+def picture(page, url):
+    """The article's main picture: social-media tags first, then the page's hidden data."""
+    found = ""
+    for tag in re.findall(r"(?i)<meta\b[^>]*>", page):
+        if re.search(r"""(?i)(property|name)=["'](og:image(:url|:secure_url)?|twitter:image(:src)?)["']""", tag):
+            m = re.search(r"""(?i)content=["']([^"']+)""", tag)
+            if m:
+                found = m.group(1)
+                break
+    if not found:
+        m = re.search(r'"image"\s*:\s*(?:\[\s*)?(?:\{[^{}]*?"url"\s*:\s*)?"(https?:[^"]+)"', page)
+        found = m.group(1).replace("\\/", "/") if m else ""
+    return urllib.parse.urljoin(url, html.unescape(found)) if found else ""
+
+
 def read_article(url):
     """(text, picture) of the publisher's page; text is empty if it is closed or too thin."""
     tidy = lambda t: " ".join(html.unescape(re.sub(r"<[^>]+>", " ", t)).split())
@@ -123,8 +138,7 @@ def read_article(url):
             pass
     if len(body) < 800 or (len(body) < 2000 and re.search(PAYWALL, clean_page)):
         return "", ""
-    m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page)
-    return body[:4500], html.unescape(m.group(1)) if m else ""
+    return body[:4500], picture(page, url)
 
 
 def plain_text(x):
@@ -340,7 +354,7 @@ def run(test):
             i["key"] = key
             full.append(i)
             left[i["cat"]] -= 1
-            print(" +", i["cat"], "|", i["src"], "|", i["title"][:70], "|", len(i["text"]), "characters")
+            print(" +", i["cat"], "|", i["src"], "|", i["title"][:70], "|", len(i["text"]), "characters |", "picture" if i["img"] else "no picture")
         else:
             skipped.append(key)
             print(" - skipped, no readable article |", i["title"][:70])
@@ -375,7 +389,7 @@ if __name__ == "__main__":
         k = sys.argv.index("--every") + 1
         mins = max(15, int(sys.argv[k])) if k < len(sys.argv) else 30
     while True:
-        print(time.strftime("%H:%M"), "checking...")
+        print(time.strftime("%H:%M"), "checking... (bot v17)")
         run(test)
         if not mins:
             break

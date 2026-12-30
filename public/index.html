@@ -173,7 +173,8 @@ function renderFeed(){
   const ads=CFG.ads||[];let k=0;
   // Urdu view lists only stories that really have Urdu text; the rest stay in English view
   const ur=s=>/[\u0600-\u06FF]/.test(s||'');
-  const list=L==='ur'?ITEMS.filter(x=>x.ur&&ur(x.ur.t)&&(!x.ur.s||ur(x.ur.s))):ITEMS;
+  // bot stories also need a summary in the chosen language; your own posts may be title only
+  const list=ITEMS.filter(x=>{const v=x[L];if(!v||!v.t)return false;if(L==='ur'&&!(ur(v.t)&&(!v.s||ur(v.s))))return false;return x.own||!!v.s});
   if(!list.length){$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
   $('#feed').innerHTML=list.map((x,i)=>{
     const d={t:(x[L]&&x[L].t)||x.en.t,s:(x[L]&&x[L].s)||x.en.s};
