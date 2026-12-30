@@ -124,12 +124,20 @@ def details(item, cfg):
     trusted, blocked = listed(cfg["trusted"]), listed(cfg["blocked"])
     try:
         feed = get("https://www.bing.com/news/search?format=rss&q=" + urllib.parse.quote(item["title"]))
+        reply = feed.decode("utf-8", "replace")
+        entries = re.findall(r"(?s)<item>(.*?)</item>", reply)  # tolerant: Bing's XML is sometimes broken
+        if not entries:
+            print("  Bing sent no stories. Reply starts:", " ".join(reply.split())[:120])
+
+        def tag(block, name):
+            m = re.search(r"(?is)<(?:\w+:)?%s>(.*?)</(?:\w+:)?%s>" % (name, name), block)
+            return html.unescape(m.group(1).replace("<![CDATA[", "").replace("]]>", "")).strip() if m else ""
+
         found = []
-        for it in ET.fromstring(feed).iter("item"):
-            if not similar(item["title"], it.findtext("title") or ""):
+        for it in entries:
+            if not similar(item["title"], tag(it, "title")):
                 continue
-            src = next((c.text or "" for c in it if c.tag.endswith("Source")), "")
-            link = it.findtext("link") or ""
+            src, link = tag(it, "Source"), tag(it, "link")
             real = urllib.parse.parse_qs(urllib.parse.urlparse(link).query).get("url")
             if has(src, blocked) or (trusted and not has(src, trusted)):
                 continue
