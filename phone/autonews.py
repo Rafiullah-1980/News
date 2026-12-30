@@ -114,6 +114,13 @@ def read_article(url):
     clean_page = re.sub(r"(?is)<(script|style|nav|header|footer|aside)\b.*?</\1>", " ", page)
     paras = [tidy(p) for p in re.findall(r"(?is)<p\b[^>]*>(.*?)</p>", clean_page)]
     body = " ".join(p for p in paras if len(p) > 60 and p[-1] in '.!?"\u201d\u06d4')
+    for raw in re.findall(r'"articleBody"\s*:\s*("(?:\\.|[^"\\])*")', page):  # many sites keep the text here
+        try:
+            full = " ".join(html.unescape(json.loads(raw, strict=False)).split())
+            if len(full) > len(body):
+                body = full
+        except Exception:
+            pass
     if len(body) < 800 or (len(body) < 2000 and re.search(PAYWALL, clean_page)):
         return "", ""
     m = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)', page)
@@ -167,13 +174,42 @@ def anchors(base, page):
     return [(plain_text(t), urllib.parse.urljoin(base, html.unescape(u))) for u, t in pairs]
 
 
+def real_link(link):
+    """The publisher's address behind a Google News link (unofficial method, may stop working)."""
+    try:
+        art = urllib.parse.urlparse(link).path.rsplit("/", 1)[-1]
+        page = get("https://news.google.com/rss/articles/" + art).decode("utf-8", "replace")
+        sg = re.search(r'data-n-a-sg="([^"]+)"', page).group(1)
+        ts = re.search(r'data-n-a-ts="([^"]+)"', page).group(1)
+        inner = ('["garturlreq",[["X","X",["X","X"],null,null,1,1,"US:en",null,1,null,null,null,null,null,0,1],'
+                 '"X","X",1,[1,1,1],1,1,null,0,0,null,0],"%s",%s,"%s"]' % (art, ts, sg))
+        body = "f.req=" + urllib.parse.quote(json.dumps([[["Fbv4je", inner]]]))
+        req = urllib.request.Request(
+            "https://news.google.com/_/DotsSplashUi/data/batchexecute", data=body.encode(),
+            headers={"Content-Type": "application/x-www-form-urlencoded;charset=UTF-8", "User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=25) as r:
+            reply = r.read().decode("utf-8", "replace")
+        for line in reply.splitlines():
+            if line.startswith('[["wrb.fr"'):
+                return json.loads(json.loads(line)[0][2])[1]
+    except Exception as e:
+        print("  could not open the Google link:", e)
+    return ""
+
+
 def details(item):
     """Find the headline on the publisher's own site and read the article there."""
     if "news.google" not in item["link"]:
         item["text"], img = read_article(item["link"])
         item["img"] = item["img"] or img
         return bool(item["text"])
-    base = item.get("home")
+    url = real_link(item["link"])
+    if url:
+        text, img = read_article(url)
+        if text:
+            item.update(text=text, img=item["img"] or img, link=url)
+            return True
+    base = item.get("home")  # otherwise search the publisher's site
     if not base:
         return False
 
