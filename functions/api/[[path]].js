@@ -69,6 +69,21 @@ function arrange(list, cfg) {
   } else r = rest.slice().sort(byTs);
   return pins.concat(r);
 }
+// list size limit: your own and pinned stories are never dropped; only bot stories make room
+const cap = list => { let room = 400 - list.filter(x => x.own || x.pin).length; return list.filter(x => x.own || x.pin || room-- > 0); };
+// Your own posts live in their own key ('mine'), written only by your Admin actions, so a slow bot run can never overwrite them
+export async function getNews(env) {
+  const all = (await env.NEWS.get('news', 'json')) || [], mine = await env.NEWS.get('mine', 'json');
+  return mine ? mine.concat(all.filter(x => !x.own)).sort((a, b) => b.ts - a.ts) : all;
+}
+async function saveNews(env, list) { // admin actions
+  await env.NEWS.put('mine', JSON.stringify(list.filter(x => x.own)));
+  await env.NEWS.put('news', JSON.stringify(list.filter(x => !x.own)));
+}
+async function keepNews(env, list) { // bot and clean-up writes
+  if ((await env.NEWS.get('mine', 'json')) === null) await env.NEWS.put('mine', JSON.stringify(list.filter(x => x.own)));
+  await env.NEWS.put('news', JSON.stringify(list.filter(x => !x.own)));
+}
 const MAX_AGE_H = 30; // a story is removed after this many hours ON YOUR SITE (counted from when it was added)
 const MAX_AGE_MS = MAX_AGE_H * 3600e3;
 // Rules:
@@ -208,7 +223,7 @@ async function articleText(link) {
 async function ingest(env, b, cfg) {
   const src = String(b.src || '').trim().slice(0, 40);
   if (!src) return { error: 'src is required' };
-  let news = (await env.NEWS.get('news', 'json')) || [];
+  let news = await getNews(env);
   const have = new Set(news.map(x => x.id));
   const out = [];
   N = 2;
@@ -234,9 +249,9 @@ async function ingest(env, b, cfg) {
   }
   news = news.concat(out).sort((a, b) => b.ts - a.ts);
   const per = {};
-  news = news.filter(x => x.own || !x.ext || (per[x.src] = (per[x.src] || 0) + 1) <= 20).slice(0, 400);
+  news = cap(news.filter(x => x.own || x.pin || !x.ext || (per[x.src] = (per[x.src] || 0) + 1) <= 20));
   news = await purge(env, news, cfg);
-  await env.NEWS.put('news', JSON.stringify(news));
+  await keepNews(env, news);
   return { ok: true, added: out.length };
 }
 
@@ -405,7 +420,7 @@ async function refresh(env, cfg, i, opt = {}) {
   const entries = [...xml.matchAll(/<(item|entry)[\s>][\s\S]*?<\/\1>/g)]
     .filter(m => { if (!gn) return true; const t = clean(tag(m[0], 'title')).replace(/\s+-\s+[^-]+$/, ''); return t.split(/\s+/).length >= 4 && !/^(Tag|Category|RSS)\b|^(new|news)\s+-\s/i.test(t); })
     .slice(0, n);
-  let news = (await env.NEWS.get('news', 'json')) || [];
+  let news = await getNews(env);
   const old = new Map(news.filter(x => !x.own && !x.ext && x.src === s.name).map(x => [x.id, x]));
   const out = [];
   let partial = false, fresh = 0, llmModel = '', llmFail = 0;
@@ -461,9 +476,9 @@ async function refresh(env, cfg, i, opt = {}) {
   const outIds = new Set(out.map(x => x.id)); // keep this source's earlier stories on the site; they expire by the 30-hour rule
   const needStamp = news.some(x => !x.added && !x.own);
   const before = news.length;
-  news = news.filter(x => !outIds.has(x.id)).concat(out).sort((a, b) => b.ts - a.ts).slice(0, 400);
+  news = cap(news.filter(x => !outIds.has(x.id)).concat(out).sort((a, b) => b.ts - a.ts));
   news = await purge(env, news, cfg);
-  if (fresh > 0 || needStamp || news.length !== before) await env.NEWS.put('news', JSON.stringify(news)); // skip the KV write when nothing changed (free plan allows 1000 writes a day)
+  if (fresh > 0 || needStamp || news.length !== before) await keepNews(env, news); // skip the KV write when nothing changed (free plan allows 1000 writes a day)
   return { ok: true, source: s.name + (tgm ? ' (Telegram channel)' : '') + (llmModel ? ' [translated by ' + llmModel.split('/').pop() + (llmFail ? ', ' + llmFail + ' used the old method' : '') + ']' : llmFail ? ' [AI translator failed: ' + LLMERR + '; old method used]' : '') + (feedUrl ? ' (feed found: ' + new URL(feedUrl).pathname + ')' : '') + (viaG ? ' (via Google News)' : viaB ? ' (via Bing News: ' + entries.length + ' in feed, ' + entries.filter(m => /<News:Image>/i.test(m[0])).length + ' with pictures)' : ''), count: fresh, partial };
 }
 
@@ -491,7 +506,7 @@ async function handle(ctx) {
     const cat = url.searchParams.get('cat') || 'latest';
     const t0k = (request.headers.get('authorization') || '').replace('Bearer ', '');
     const adm = t0k ? await okToken(env, t0k) : false;
-    let list = prune((await env.NEWS.get('news', 'json')) || [], cfg);
+    let list = prune(await getNews(env), cfg);
     if (cat !== 'latest') list = list.filter(x => x.cat === cat);
     if (!adm) list = list.filter(x => !x.hide);
     return J({ items: arrange(list, cfg).slice(0, 60) });
@@ -538,7 +553,7 @@ async function handle(ctx) {
 
   if (path === 'bot') { // settings and existing stories, for the phone bot
     if (!env.INGEST_KEY || request.headers.get('x-key') !== env.INGEST_KEY) return J({ error: 'forbidden' }, 403);
-    const all = (await env.NEWS.get('news', 'json')) || [];
+    const all = await getNews(env);
     return J({ bot: cleanBot(cfg.bot), titles: all.map(x => (x.en && x.en.t) || (x.ur && x.ur.t) || ''), links: all.map(x => x.link).filter(Boolean) });
   }
 
@@ -556,9 +571,9 @@ async function handle(ctx) {
       bot: cleanBot(body.bot || cfg.bot)
     };
     await env.NEWS.put('cfg', JSON.stringify(c));
-    const all = (await env.NEWS.get('news', 'json')) || [];
+    const all = await getNews(env);
     const kept = await purge(env, all, c);
-    if (kept.length !== all.length) await env.NEWS.put('news', JSON.stringify(kept));
+    if (kept.length !== all.length) await keepNews(env, kept);
     const rev = (await env.NEWS.get('reviews', 'json')) || {};
     const names = new Set(c.sources.map(x => x.name));
     let rc = false;
@@ -635,14 +650,14 @@ async function handle(ctx) {
     } else if (/^https?:\/\//.test(body.imgUrl || '')) img = body.imgUrl;
     const link = /^https?:\/\//.test(body.link || '') ? body.link : '';
     const item = { v: 5, own: true, img, id, src: String(body.src || 'Editor').slice(0, 40), cat: body.cat === 'international' ? 'international' : 'country', link, ts: Date.now(), en: isUr ? other : mine, ur: isUr ? mine : other };
-    const news = [item, ...((await env.NEWS.get('news', 'json')) || [])].slice(0, 400);
-    await env.NEWS.put('news', JSON.stringify(news));
+    const news = cap([item, ...(await getNews(env))]);
+    await saveNews(env, news);
     ctx.waitUntil(announce(env, url.origin, id, title).catch(() => { }));
     return J({ ok: true, translated: !!other.t });
   }
   if (path === 'admin/critique') {
     if (!env.AI) return J({ error: 'Workers AI binding (AI) is missing' }, 500);
-    const news = (await env.NEWS.get('news', 'json')) || [];
+    const news = await getNews(env);
     const it = news.find(x => x.id === body.id);
     if (!it) return J({ error: 'Story not found' }, 404);
     N = 0;
@@ -651,12 +666,13 @@ async function handle(ctx) {
     const en = await llm(env, 'You are a careful media critic. Using ONLY the news text provided, write a short critical analysis in plain English (max 90 words): which claims are unsupported or lack named sources, what context or opposing viewpoints are missing, and any one-sided wording. Do not invent facts, names, numbers or events. If the text is too short to judge, say so honestly.', (it.en.t || it.ur.t) + '\n' + text.slice(0, 2500), 260);
     if (!en) return J({ error: 'AI returned nothing, try again' }, 500);
     it.crit = { en, ur: await tr(env, en, 'english', 'urdu'), ts: Date.now() };
-    await env.NEWS.put('news', JSON.stringify(news));
+    const latest = await getNews(env), cur = latest.find(x => x.id === it.id); // re-read: the AI call takes a while
+    if (cur) { cur.crit = it.crit; await saveNews(env, latest); }
     return J({ ok: true, crit: it.crit });
   }
   if (path === 'admin/review') {
     if (!env.AI) return J({ error: 'Workers AI binding (AI) is missing' }, 500);
-    const news = (await env.NEWS.get('news', 'json')) || [];
+    const news = await getNews(env);
     const mine = news.filter(x => !x.own && x.src === body.src).slice(0, 8);
     if (mine.length < 3) return J({ error: 'Fetch at least 3 stories from this source first' }, 400);
     N = 0;
@@ -668,18 +684,18 @@ async function handle(ctx) {
     return J({ ok: true });
   }
   if (path === 'admin/flag') { // pin to top / hide from the site
-    const all = (await env.NEWS.get('news', 'json')) || [];
+    const all = await getNews(env);
     const it = all.find(x => x.id === body.id);
     if (!it) return J({ error: 'Story not found' }, 404);
     for (const f of ['pin', 'hide']) if (typeof body[f] === 'boolean') { if (body[f]) it[f] = true; else delete it[f]; }
-    await env.NEWS.put('news', JSON.stringify(all));
+    await saveNews(env, all);
     return J({ ok: true });
   }
   if (path === 'admin/delete') {
-    const all = (await env.NEWS.get('news', 'json')) || [];
+    const all = await getNews(env);
     const it = all.find(x => x.id === body.id);
     if (it && it.img && it.img.startsWith('/api/img/')) await env.NEWS.delete('img:' + body.id);
-    await env.NEWS.put('news', JSON.stringify(all.filter(x => x.id !== body.id)));
+    await saveNews(env, all.filter(x => x.id !== body.id));
     return J({ ok: true });
   }
   return J({ error: 'Not found' }, 404);

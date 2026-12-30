@@ -1,13 +1,13 @@
 // One page per story: /s/<id>  (add ?l=ur for Urdu)
 // Your own posts can be indexed; stories from other outlets are shareable but marked noindex.
-import { prune, DEF } from '../api/[[path]].js';
+import { prune, DEF, getNews } from '../api/[[path]].js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 export async function onRequestGet({ request, env, params }) {
   const url = new URL(request.url);
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
-  const x = prune((await env.NEWS.get('news', 'json')) || [], cfg).find(n => n.id === params.id && !n.hide);
+  const x = prune(await getNews(env), cfg).find(n => n.id === params.id && !n.hide);
   const ur = url.searchParams.get('l') === 'ur';
   const site = (ur ? cfg.settings.siteNameUr : cfg.settings.siteName) || 'True and Solid News';
   const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' };
