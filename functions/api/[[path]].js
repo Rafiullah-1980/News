@@ -547,7 +547,7 @@ async function handle(ctx) {
     let list = prune(await getNews(env), cfg);
     if (cat !== 'latest') list = list.filter(x => x.cat === cat);
     if (!adm) list = list.filter(x => !x.hide);
-    return J({ items: arrange(list, cfg).slice(0, 60) });
+    return J({ items: arrange(list, cfg) }); // everything not deleted; the page shows it in steps
   }
 
   if (path === 'login') {
