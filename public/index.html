@@ -108,7 +108,8 @@ body.ur .adm{float:left;margin-left:0;margin-right:6px}
 </header>
 <div class="wrap">
   <div id="adtop"></div>
-  <main id="feed"></main>
+  <div style="margin:8px 0"><input id="q" type="search" dir="auto" placeholder="Search news · خبر تلاش کریں" aria-label="Search news" style="width:100%;box-sizing:border-box;padding:10px;font:inherit;border:1px solid #ccd5d0;border-radius:6px" oninput="SHOWN=40;renderFeed()"></div>
+<main id="feed"></main>
   <section class="links" id="reviews"></section>
   <section class="links" id="links"></section>
   <div class="contactbar"><button onclick="openContact()" data-t="contact"></button></div>
@@ -174,8 +175,11 @@ function renderFeed(){
   // Urdu view lists only stories that really have Urdu text; the rest stay in English view
   const ur=s=>/[\u0600-\u06FF]/.test(s||'');
   // bot stories also need a summary in the chosen language; your own posts may be title only
-  const list=ITEMS.filter(x=>{if(x.own)return true;const v=x[L];if(!v||!v.t)return false;if(L==='ur'&&!(ur(v.t)&&(!v.s||ur(v.s))))return false;return !!v.s});
-  if(!list.length){$('#feed').innerHTML='<div class="empty">'+T[L].empty+'</div>';return}
+  // a search looks through every story, in both languages
+  const norm=t=>(t||'').toLowerCase().replace(/[ي]/g,'ی').replace(/ك/g,'ک').replace(/[\u064B-\u0652]/g,'');
+  const q=norm($('#q').value).split(/\s+/).filter(Boolean);
+  const list=ITEMS.filter(x=>{if(q.length){const h=norm([x.src,x.en&&x.en.t,x.en&&x.en.s,x.ur&&x.ur.t,x.ur&&x.ur.s].join(' '));return q.every(w=>h.includes(w))}if(x.own)return true;const v=x[L];if(!v||!v.t)return false;if(L==='ur'&&!(ur(v.t)&&(!v.s||ur(v.s))))return false;return !!v.s});
+  if(!list.length){$('#feed').innerHTML='<div class="empty">'+(q.length?(L==='ur'?'کوئی خبر نہیں ملی':'No matching news'):T[L].empty)+'</div>';return}
   $('#feed').innerHTML=list.slice(0,SHOWN).map((x,i)=>{
     const a=x[L]||{},b=x[L==='ur'?'en':'ur']||{},d={t:a.t||b.t,s:a.s||b.s};
     const adm=ISADM?`<div class="adm"><button class="${x.pin?'on':''}" title="${x.pin?'Unpin':'Pin to top'}" onclick="flagNews('${x.id}','pin',${!x.pin})">📌</button><button class="${x.hide?'on':''}" title="${x.hide?'Show on site':'Hide from site'}" onclick="flagNews('${x.id}','hide',${!x.hide})">${x.hide?'🚫':'👁'}</button><button class="del" title="Delete" onclick="delNews('${x.id}')">✕</button></div>`:'';
