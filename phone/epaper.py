@@ -1,4 +1,4 @@
-"""Reads free e-paper page images with Gemini. Stories are sent hidden, for approval in Admin.
+"""Reads free e-paper page images with Gemini. Stories are published directly.
 Papers are listed in phone/epapers.txt as: name | e-paper address | pages"""
 import base64, hashlib, html, json, os, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timedelta, timezone
@@ -119,7 +119,7 @@ def main(test):
             if stories is None:
                 continue
             items = [{"title": s["title"], "text": s["summary"], "link": "%s%sstory=%d-%s" % (url, "&" if "?" in url else "?", k, key[:8]), "img": "",
-                      "src": (name + " e-paper")[:40], "ts": int(time.time() * 1000), "hide": True,
+                      "src": (name + " e-paper")[:40], "ts": int(time.time() * 1000),
                       "cat": "international" if s.get("cat") == "international" else "country"}
                      for k, s in enumerate(stories[:3], 1)
                      if s.get("title") and (not s.get("date") or str(s["date"])[:10] >= (today - timedelta(days=2)).strftime("%Y-%m-%d"))
@@ -136,7 +136,7 @@ def main(test):
                     print("Site said:", res["error"])
                     ok = False
                     break
-                print("Added (hidden):", res.get("added"))
+                print("Added:", res.get("added"))
             if ok:
                 seen.append(key)
                 with open(SEEN, "w") as f:

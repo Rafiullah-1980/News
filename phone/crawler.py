@@ -104,7 +104,7 @@ def find(a, cfg, known_links, known_titles, now):
         used.add(s["url"])
         titles.append(title)
         out.append({"title": title, "link": link, "key": [link, title], "src": name[:40], "cat": s["cat"],
-                    "text": text, "img": img, "ts": int(ts * 1000), "hide": bool(alone)})
+                    "text": text, "img": img, "ts": int(ts * 1000), })
     # discovery: sites that established papers link to, kept only if they publish fresh news
     known = {host(s["url"]) for s in sites}
     trying = 0

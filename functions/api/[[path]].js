@@ -85,6 +85,8 @@ export function section(x) {
 }
 export async function getNews(env) {
   const all = (await env.NEWS.get('news', 'json')) || [], mine = await env.NEWS.get('mine', 'json');
+  // approval was switched off: release bot stories that were held before that
+  for (const x of all) if (x.hide && x.added < Date.UTC(2027, 0, 3) && / e-paper$| \(unverified\)$/.test(x.src)) delete x.hide;
   for (const x of all) if (!x.own) x.cat = section(x); // your own posts keep the section you chose
   return mine ? mine.concat(all.filter(x => !x.own)).sort((a, b) => b.ts - a.ts) : all;
 }
