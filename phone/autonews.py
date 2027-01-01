@@ -363,7 +363,7 @@ def run(test):
                     international=max(0, cfg["international"] - sum(i["cat"] == "international" for i in full)))
         for i in crawler.find(sys.modules[__name__], room, links, titles, time.time()):
             full.append(i)
-            print(" + direct |", i["src"], "|", i["title"][:70], "| held for approval" if i["hide"] else "")
+            print(" + direct |", i["src"], "|", i["title"][:70], "| held for approval" if i.get("hide") else "")
     except Exception as e:
         print("  site crawl failed:", e)
     if not full and not skipped:
