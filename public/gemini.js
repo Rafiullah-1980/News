@@ -110,8 +110,8 @@ async function gPublish() {
   const main = en.t ? en : ur, other = en.t ? ur : null;
   if (!main.t) return gSay('A title is required');
   if (gGen && $('#guse').checked) { // tell readers the picture is not a photograph
-    if (en.t) en.s = (en.s.slice(0, 7970) + '\n(-)').trim();
-    if (ur.t) ur.s = (ur.s.slice(0, 7970) + '\n(-)').trim();
+    if (en.t) en.s = (en.s.slice(0, 7970) + '\n(AI illustration)').trim();
+    if (ur.t) ur.s = (ur.s.slice(0, 7970) + '\n(تصویر: مصنوعی ذہانت)').trim();
   }
   $('#gpub').disabled = true; gSay('Publishing…');
   const j = await api('admin/post', { cat: v('gcat'), src: 'Editor', title: main.t, text: main.s, other, imgData: $('#guse').checked ? gImg : '' });

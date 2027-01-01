@@ -340,9 +340,6 @@ def run(test):
     many = dict(cfg, national=cfg["national"] * 5, international=cfg["international"] * 5)  # spares: not every site is readable
     batch = collect(many, {s[0] for s in seen} | set(site["links"]),
                     [s[1] for s in seen] + site["titles"], time.time())
-    if not batch:
-        print("Nothing new.")
-        return
     full, skipped = [], []
     left = {"country": cfg["national"], "international": cfg["international"]}
     SITES.clear()
@@ -358,6 +355,20 @@ def run(test):
         else:
             skipped.append(key)
             print(" - skipped, no readable article |", i["title"][:70])
+    try:
+        import crawler
+        links = {s[0] for s in seen} | set(site["links"]) | {i["link"] for i in full}
+        titles = [s[1] for s in seen] + site["titles"] + [i["title"] for i in full]
+        room = dict(cfg, national=max(0, cfg["national"] - sum(i["cat"] == "country" for i in full)),
+                    international=max(0, cfg["international"] - sum(i["cat"] == "international" for i in full)))
+        for i in crawler.find(sys.modules[__name__], room, links, titles, time.time()):
+            full.append(i)
+            print(" + direct |", i["src"], "|", i["title"][:70], "| held for approval" if i["hide"] else "")
+    except Exception as e:
+        print("  site crawl failed:", e)
+    if not full and not skipped:
+        print("Nothing new.")
+        return
     if test:
         print("Test only, nothing sent.")
         return
@@ -389,7 +400,7 @@ if __name__ == "__main__":
         k = sys.argv.index("--every") + 1
         mins = max(15, int(sys.argv[k])) if k < len(sys.argv) else 30
     while True:
-        print(time.strftime("%H:%M"), "checking... (bot v17)")
+        print(time.strftime("%H:%M"), "checking... (bot v20)")
         run(test)
         if not mins:
             break

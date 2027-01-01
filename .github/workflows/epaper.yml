@@ -1,0 +1,23 @@
+name: epaper
+on:
+  schedule:
+    - cron: "37 3,6 * * *"
+  workflow_dispatch:
+concurrency: epaper
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ~/.epaper_seen.json
+          key: epaper-${{ github.run_id }}
+          restore-keys: epaper-
+      - env:
+          KEY: ${{ secrets.INGEST_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 -c 'import json,os; json.dump({"key":os.environ["KEY"]}, open(os.path.expanduser("~/.tolo.json"),"w"))'
+          python3 -u phone/epaper.py

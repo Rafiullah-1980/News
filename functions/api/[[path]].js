@@ -72,8 +72,20 @@ function arrange(list, cfg) {
 // list size limit: your own and pinned stories are never dropped; only bot stories make room
 const cap = list => { let room = 400 - list.filter(x => x.own || x.pin).length; return list.filter(x => x.own || x.pin || room-- > 0); };
 // Your own posts live in their own key ('mine'), written only by your Admin actions, so a slow bot run can never overwrite them
+// bot stories go to Country or International by subject: the headline decides first, then the opening lines
+const PAK = /\b(pakistan\w*|islamabad|rawalpindi|lahore|karachi|peshawar|quetta|punjab|sindh|balochistan|khyber|kp|gilgit|muzaffarabad|multan|faisalabad|hyderabad sindh|sukkur|gwadar|swat|mardan|sialkot|gujranwala|pti|pml-n|ppp|nadra|fbr|wapda)\b|پاکستان|اسلام آباد|راولپنڈی|لاہور|کراچی|پشاور|کوئٹہ|پنجاب|سندھ|بلوچستان|خیبر|گلگت|مظفرآباد|ملتان|فیصل آباد|گوادر|سوات|مردان/i;
+const WORLD = /\b(india\w*|china|chinese|afghan\w*|iran\w*|israel\w*|gaza|palestin\w*|russia\w*|ukrain\w*|america\w*|washington|trump|britain|british|london|europe\w*|german\w*|france|french|turk\w*|saudi|uae|dubai|qatar|syria\w*|lebanon|iraq\w*|yemen|egypt|japan\w*|korea\w*|bangladesh\w*|cuba\w*|africa\w*|nigeria|mozambique|united nations|nato|vatican)\b|بھارت|انڈیا|چین|افغان|ایران|اسرائیل|غزہ|فلسطین|روس|یوکرین|امریک|ٹرمپ|برطانیہ|لندن|یورپ|جرمن|فرانس|ترکی|سعودی|قطر|شام میں|لبنان|عراق|یمن|مصر|جاپان|کوریا|بنگلہ دیش/i;
+export function section(x) {
+  const both = f => ((x.en && x.en[f]) || '') + ' ' + ((x.ur && x.ur[f]) || '');
+  for (const t of [both('t'), both('s').slice(0, 500)]) {
+    if (PAK.test(t)) return 'country';
+    if (WORLD.test(t) || /\b(US|UK|EU|UN)\b/.test(t)) return 'international';
+  }
+  return x.cat; // no clue: keep the source's section
+}
 export async function getNews(env) {
   const all = (await env.NEWS.get('news', 'json')) || [], mine = await env.NEWS.get('mine', 'json');
+  for (const x of all) if (!x.own) x.cat = section(x); // your own posts keep the section you chose
   return mine ? mine.concat(all.filter(x => !x.own)).sort((a, b) => b.ts - a.ts) : all;
 }
 async function saveNews(env, list) { // admin actions
