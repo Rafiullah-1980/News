@@ -1,0 +1,24 @@
+name: autonews
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+concurrency: autonews
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.autonews_seen.json
+            ~/.news_found.json
+          key: autonews-${{ github.run_id }}
+          restore-keys: autonews-
+      - env:
+          KEY: ${{ secrets.INGEST_KEY }}
+        run: |
+          python3 -c 'import json,os; json.dump({"key":os.environ["KEY"]}, open(os.path.expanduser("~/.tolo.json"),"w"))'
+          python3 -u phone/autonews.py
