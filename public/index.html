@@ -86,14 +86,12 @@ footer{margin-top:28px;padding:16px 0;border-top:1px solid var(--rule);color:var
 body{direction:ltr}body.ur{direction:rtl}
 body.ur .pic{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;background:var(--adbg);margin-bottom:8px}
 body.ur .adm{float:left;margin-left:0;margin-right:6px}
-/* newspaper view: one lead story, then cards in two columns */
-#feed.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-items:start}
-#feed.grid>*{grid-column:1/-1;min-width:0}
-#feed.grid>article~article{grid-column:auto}
-#feed.grid>article~article h3{font-size:1rem}
-#feed.grid>article~article .sum,#feed.grid>article~article .sum+button{display:none}
+/* newspaper view: one column on phones, cards side by side on wide screens; summaries always show */
+#feed.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;align-items:start}
+#feed.grid>*{min-width:0}
 #feed.grid .pic{width:100%;aspect-ratio:16/10;object-fit:cover}
-@media(min-width:800px){#feed.grid{grid-template-columns:repeat(4,minmax(0,1fr))}#feed.grid>article:first-of-type{grid-column:1/-1}}
+@media(min-width:700px){#feed.grid{grid-template-columns:repeat(2,minmax(0,1fr))}#feed.grid>*:not(article),#feed.grid>article:first-of-type{grid-column:1/-1}}
+@media(min-width:1000px){#feed.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .sites{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 .sites a{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 8px;border:1px solid #ccd5d0;border-radius:8px;text-align:center;text-decoration:none;overflow-wrap:anywhere}
 .sites img{width:40px;height:40px}
@@ -140,6 +138,12 @@ ur:{sites:'ویب سائٹس',latest:'تازہ ترین',country:'ملکی',inte
 };
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// web addresses inside story text become tappable (the text is escaped first)
+const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&quot;|&lt;|&gt;)[^\s])+|(?:[a-z0-9-]+\.)+(?:com|pk|org|net|edu|gov)(?![\w.-]*@)(?:\/(?:(?!&quot;|&lt;|&gt;)[^\s])*)?)/gi, (m, pre, u) => {
+  const tail = (u.match(/[.,:!?)\]۔،]+$/) || [''])[0];
+  u = u.slice(0, u.length - tail.length);
+  return `${pre}<a href="${/^https?:/i.test(u) ? u : 'https://' + u}" target="_blank" rel="noopener nofollow" dir="ltr" style="overflow-wrap:anywhere">${u}</a>${tail}`;
+});
 const safeUrl=u=>(/^https?:\/\//i.test(u||'')||/^\/api\/img\//.test(u||''))?u:'#';
 let L=localStorage.lang||'en',tab='latest',CFG={settings:{}},ADM=null,TOKEN=localStorage.tok||'',ISADM=false;
 
@@ -202,7 +206,7 @@ function renderFeed(){
   $('#feed').innerHTML=list.slice(0,SHOWN).map((x,i)=>{
     const a=x[L]||{},b=x[L==='ur'?'en':'ur']||{},d={t:a.t||b.t,s:a.s||b.s};
     const adm=ISADM?`<div class="adm"><button class="${x.pin?'on':''}" title="${x.pin?'Unpin':'Pin to top'}" onclick="flagNews('${x.id}','pin',${!x.pin})">📌</button><button class="${x.hide?'on':''}" title="${x.hide?'Show on site':'Hide from site'}" onclick="flagNews('${x.id}','hide',${!x.hide})">${x.hide?'🚫':'👁'}</button><button class="del" title="Delete" onclick="delNews('${x.id}')">✕</button></div>`:'';
-    let h=`<article class="item${x.hide?' hid':''}">${adm}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}${x.pin?' · 📌':''}${x.hide?' · hidden':''}</div><h3><a href="/s/${esc(x.id)}${L==='ur'?'?l=ur':''}" style="text-decoration:none">${esc(d.t)}</a></h3>${d.s?`<div class="sumbox"><p class="sum clamp">${esc(d.s)}</p><button class="tg" hidden onclick="tgSum(this)">${T[L].more}</button></div>`:''}${x.link?`<a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a>`:''}${x.crit?`<details class="crit"><summary>⚖ ${T[L].crit}</summary><p>${esc(x.crit[L]||x.crit.en)}</p><small>${T[L].disc}</small></details>`:''}${ISADM?`<button onclick="genCrit('${x.id}',this)">${x.crit?'↻ ':''}${T[L].gen}</button>`:''}</article>`;
+    let h=`<article class="item${x.hide?' hid':''}">${adm}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}${x.pin?' · 📌':''}${x.hide?' · hidden':''}</div><h3><a href="/s/${esc(x.id)}${L==='ur'?'?l=ur':''}" style="text-decoration:none">${esc(d.t)}</a></h3>${d.s?`<div class="sumbox"><p class="sum clamp">${linkify(d.s)}</p><button class="tg" hidden onclick="tgSum(this)">${T[L].more}</button></div>`:''}${x.link?`<a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a>`:''}${x.crit?`<details class="crit"><summary>⚖ ${T[L].crit}</summary><p>${esc(x.crit[L]||x.crit.en)}</p><small>${T[L].disc}</small></details>`:''}${ISADM?`<button onclick="genCrit('${x.id}',this)">${x.crit?'↻ ':''}${T[L].gen}</button>`:''}</article>`;
     if(ads.length>1&&(i+1)%4===0)h+=adHtml(ads[1+(k++%(ads.length-1))]);
     return h;
   }).join('')+(list.length>SHOWN?`<div class="bar"><button onclick="SHOWN+=40;renderFeed()">${L==='ur'?'مزید خبریں':'Show more stories'} (${list.length-SHOWN})</button></div>`:'');

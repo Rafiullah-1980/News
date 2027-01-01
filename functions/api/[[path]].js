@@ -700,7 +700,7 @@ async function handle(ctx) {
       await env.NEWS.put('img:' + id, Uint8Array.from(bin, c => c.charCodeAt(0)), { metadata: { ct: m[1] } });
       img = '/api/img/' + id;
     } else if (/^https?:\/\//.test(body.imgUrl || '')) img = body.imgUrl;
-    const link = /^https?:\/\//.test(body.link || '') ? body.link : '';
+    const link = /^https?:\/\//.test(String(body.link || '').replace(/^www\./i, 'https://www.') || '') ? String(body.link).replace(/^www\./i, 'https://www.') : '';
     const item = { v: 5, own: true, img, id, src: String(body.src || 'Editor').slice(0, 40), cat: body.cat === 'international' ? 'international' : 'country', link, ts: Date.now(), en: isUr ? other : mine, ur: isUr ? mine : other };
     const news = cap([item, ...(await getNews(env))]);
     await saveNews(env, news);

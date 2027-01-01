@@ -3,6 +3,12 @@
 import { prune, DEF, getNews } from '../api/[[path]].js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// web addresses inside story text become tappable (the text is escaped first)
+const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&quot;|&lt;|&gt;)[^\s])+|(?:[a-z0-9-]+\.)+(?:com|pk|org|net|edu|gov)(?![\w.-]*@)(?:\/(?:(?!&quot;|&lt;|&gt;)[^\s])*)?)/gi, (m, pre, u) => {
+  const tail = (u.match(/[.,:!?)\]۔،]+$/) || [''])[0];
+  u = u.slice(0, u.length - tail.length);
+  return `${pre}<a href="${/^https?:/i.test(u) ? u : 'https://' + u}" target="_blank" rel="noopener nofollow" dir="ltr" style="overflow-wrap:anywhere">${u}</a>${tail}`;
+});
 
 export async function onRequestGet({ request, env, params }) {
   const url = new URL(request.url);
@@ -34,7 +40,7 @@ ${x.own ? '' : '<meta name="robots" content="noindex">'}
 ${img ? `<meta property="og:image" content="${esc(img)}"><meta name="twitter:card" content="summary_large_image">` : ''}`;
 
   const body = `<article><h1>${esc(d.t)}</h1><p><small>${esc(x.src)} · ${new Date(x.ts).toISOString().slice(0, 10)}</small></p>
-${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}<p>${esc(d.s)}</p>
+${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}<p>${linkify(d.s)}</p>
 ${x.own ? '' : `<p><small>${ur ? 'یہ خلاصہ مصنوعی ذہانت سے تیار کیا گیا ہو سکتا ہے۔' : 'This summary may be AI-generated.'}</small></p>`}
 ${link ? `<p><a href="${esc(link)}" rel="noopener">${ur ? 'مکمل خبر پڑھیں' : 'Read full story at the source'}</a></p>` : ''}
 <p><a href="https://wa.me/?text=${encodeURIComponent(d.t + '\n' + self)}" rel="noopener" style="display:inline-block;background:#0b5d3b;color:#fff;padding:8px 18px;border-radius:4px;text-decoration:none">${ur ? 'واٹس ایپ پر شیئر کریں' : 'Share on WhatsApp'}</a></p>
