@@ -94,7 +94,28 @@ async function saveNews(env, list) { // admin actions
   await env.NEWS.put('mine', JSON.stringify(list.filter(x => x.own)));
   await env.NEWS.put('news', JSON.stringify(list.filter(x => !x.own)));
 }
+// Archive: every bot story is also kept, one KV key per day; 'arcidx' maps story id -> day
+async function archive(env, list) {
+  const idx = (await env.NEWS.get('arcidx', 'json')) || {}, fresh = list.filter(x => !x.own && !x.hide && !idx[x.id]);
+  if (!fresh.length) return;
+  const day = new Date().toISOString().slice(0, 10), old = (await env.NEWS.get('arc:' + day, 'json')) || [];
+  fresh.forEach(x => idx[x.id] = day);
+  await env.NEWS.put('arc:' + day, JSON.stringify(old.concat(fresh)));
+  await env.NEWS.put('arcidx', JSON.stringify(idx));
+}
+async function unarchive(env, id) {
+  const idx = (await env.NEWS.get('arcidx', 'json')) || {}, day = idx[id];
+  if (!day) return;
+  delete idx[id];
+  await env.NEWS.put('arc:' + day, JSON.stringify(((await env.NEWS.get('arc:' + day, 'json')) || []).filter(x => x.id !== id)));
+  await env.NEWS.put('arcidx', JSON.stringify(idx));
+}
+export async function archived(env, id) {
+  const day = ((await env.NEWS.get('arcidx', 'json')) || {})[id];
+  return day ? ((await env.NEWS.get('arc:' + day, 'json')) || []).find(x => x.id === id) : undefined;
+}
 async function keepNews(env, list) { // bot and clean-up writes
+  try { await archive(env, list); } catch (e) { } // never block the news list
   if ((await env.NEWS.get('mine', 'json')) === null) await env.NEWS.put('mine', JSON.stringify(list.filter(x => x.own)));
   await env.NEWS.put('news', JSON.stringify(list.filter(x => !x.own)));
 }
@@ -554,6 +575,19 @@ async function handle(ctx) {
 
   if (path === 'config') return J({ settings: cfg.settings, contact: contactOf(cfg, env), ads: cfg.ads, links: cfg.links, reviews: (await env.NEWS.get('reviews', 'json')) || {} });
 
+  if (path === 'archive') { // search older stories, 14 saved days at a time
+    const words = String(url.searchParams.get('q') || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const from = Math.max(0, +url.searchParams.get('from') || 0);
+    const days = [...new Set(Object.values((await env.NEWS.get('arcidx', 'json')) || {}))].sort().reverse();
+    const items = [];
+    if (words.length) for (const d of days.slice(from, from + 14)) {
+      for (const x of (await env.NEWS.get('arc:' + d, 'json')) || []) {
+        const h = [x.src, x.en && x.en.t, x.en && x.en.s, x.ur && x.ur.t, x.ur && x.ur.s].join(' ').toLowerCase();
+        if (items.length < 100 && words.every(w => h.includes(w))) items.push(x);
+      }
+    }
+    return J({ items, next: from + 14 < days.length ? from + 14 : 0 });
+  }
   if (path === 'news') {
     const cat = url.searchParams.get('cat') || 'latest';
     const t0k = (request.headers.get('authorization') || '').replace('Bearer ', '');
@@ -736,6 +770,7 @@ async function handle(ctx) {
     return J({ ok: true });
   }
   if (path === 'admin/flag') { // pin to top / hide from the site
+    await unarchive(env, body.id); // re-archived by the next bot run with its new state
     const all = await getNews(env);
     const it = all.find(x => x.id === body.id);
     if (!it) return J({ error: 'Story not found' }, 404);
@@ -744,6 +779,7 @@ async function handle(ctx) {
     return J({ ok: true });
   }
   if (path === 'admin/delete') {
+    await unarchive(env, body.id);
     const all = await getNews(env);
     const it = all.find(x => x.id === body.id);
     if (it && it.img && it.img.startsWith('/api/img/')) await env.NEWS.delete('img:' + body.id);

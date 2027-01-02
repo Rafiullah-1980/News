@@ -1,17 +1,21 @@
 // One page per story: /s/<id>  (add ?l=ur for Urdu)
 // Your own posts can be indexed; stories from other outlets are shareable but marked noindex.
-import { prune, DEF, getNews } from '../api/[[path]].js';
+import { prune, DEF, getNews, archived } from '../api/[[path]].js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // related stories: at least two shared headline keywords, rarer words count more
 const STOP = new Set('this that with from after over into about says said will have has been their amid more than what when where were they news today year pakistan pakistani کے لیے کرنے میں اور سے پاکستان پاکستانی خبر بعد ساتھ گیا گئی ہوئے'.split(' '));
-const keys = x => new Set(((((x.en && x.en.t) || '') + ' ' + ((x.ur && x.ur.t) || '')).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w)));
+const COMMON = new Set('government govt police minister prime president court chief officials official people killed dead report reports new year world country orders amid over first last day city national international attack attacks case plan talks meet meeting says calls حکومت پولیس وزیر اعظم صدر عدالت لوگ ہلاک رپورٹ نیا سال دنیا ملک حکم'.split(' '));
+const keys = x => new Set((((x.en && x.en.t) || (x.ur && x.ur.t) || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w) && !COMMON.has(w) && !/^\d+$/.test(w))); // one language only
 function related(x, all) {
   const freq = new Map(), sets = all.map(y => { const k = keys(y); k.forEach(w => freq.set(w, (freq.get(w) || 0) + 1)); return [y, k]; });
   const mine = keys(x);
   return sets.filter(([y]) => y.id !== x.id && !y.hide).map(([y, k]) => {
     const both = [...mine].filter(w => k.has(w));
-    return [y, both.length >= 2 ? both.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
+    // two distinctive shared words, making up a good part of the shorter headline
+    const rare = both.filter(w => freq.get(w) <= Math.max(6, all.length * 0.03));
+    const ok = rare.length >= 2 && both.length >= 0.35 * Math.min(mine.size, k.size);
+    return [y, ok ? rare.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
   }).filter(p => p[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(p => p[0]);
 }
 // web addresses inside story text become tappable (the text is escaped first)
@@ -24,7 +28,7 @@ const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&
 export async function onRequestGet({ request, env, params }) {
   const url = new URL(request.url);
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
-  const all = prune(await getNews(env), cfg), x = all.find(n => n.id === params.id && !n.hide);
+  const all = prune(await getNews(env), cfg), live = all.find(n => n.id === params.id), x = live ? (live.hide ? undefined : live) : await archived(env, params.id);
   const ur = url.searchParams.get('l') === 'ur';
   const site = (ur ? cfg.settings.siteNameUr : cfg.settings.siteName) || 'True and Solid News';
   const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' };

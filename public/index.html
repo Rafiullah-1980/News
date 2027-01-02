@@ -118,7 +118,7 @@ body.ur .adm{float:left;margin-left:0;margin-right:6px}
 </header>
 <div class="wrap">
   <div id="adtop"></div>
-  <div style="margin:8px 0"><input id="q" type="search" dir="auto" placeholder="Search news · خبر تلاش کریں" aria-label="Search news" style="width:100%;box-sizing:border-box;padding:10px;font:inherit;border:1px solid #ccd5d0;border-radius:6px" oninput="SHOWN=40;renderFeed()"></div>
+  <div style="margin:8px 0"><input id="q" type="search" dir="auto" placeholder="Search news · خبر تلاش کریں" aria-label="Search news" style="width:100%;box-sizing:border-box;padding:10px;font:inherit;border:1px solid #ccd5d0;border-radius:6px" oninput="SHOWN=40;ARCNEXT=0;renderFeed()"><button id="arc" type="button" style="margin-top:6px" onclick="if($('#q').value.trim())searchArchive(ARCNEXT)">Search archive · آرکائیو</button></div>
 <main id="feed"></main>
   <section class="links" id="reviews"></section>
   <section class="links" id="links"></section>
@@ -140,13 +140,17 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 // related stories: at least two shared headline keywords, rarer words count more
 const STOP = new Set('this that with from after over into about says said will have has been their amid more than what when where were they news today year pakistan pakistani کے لیے کرنے میں اور سے پاکستان پاکستانی خبر بعد ساتھ گیا گئی ہوئے'.split(' '));
-const keys = x => new Set(((((x.en && x.en.t) || '') + ' ' + ((x.ur && x.ur.t) || '')).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w)));
+const COMMON = new Set('government govt police minister prime president court chief officials official people killed dead report reports new year world country orders amid over first last day city national international attack attacks case plan talks meet meeting says calls حکومت پولیس وزیر اعظم صدر عدالت لوگ ہلاک رپورٹ نیا سال دنیا ملک حکم'.split(' '));
+const keys = x => new Set((((x.en && x.en.t) || (x.ur && x.ur.t) || '').toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w) && !COMMON.has(w) && !/^\d+$/.test(w))); // one language only
 function related(x, all) {
   const freq = new Map(), sets = all.map(y => { const k = keys(y); k.forEach(w => freq.set(w, (freq.get(w) || 0) + 1)); return [y, k]; });
   const mine = keys(x);
   return sets.filter(([y]) => y.id !== x.id && !y.hide).map(([y, k]) => {
     const both = [...mine].filter(w => k.has(w));
-    return [y, both.length >= 2 ? both.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
+    // two distinctive shared words, making up a good part of the shorter headline
+    const rare = both.filter(w => freq.get(w) <= Math.max(6, all.length * 0.03));
+    const ok = rare.length >= 2 && both.length >= 0.35 * Math.min(mine.size, k.size);
+    return [y, ok ? rare.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
   }).filter(p => p[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(p => p[0]);
 }
 // web addresses inside story text become tappable (the text is escaped first)
@@ -182,7 +186,7 @@ function setLang(l){
 }
 document.querySelectorAll('#tabs button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;loadNews()});
 
-let ITEMS=[],SHOWN=40;
+let ITEMS=[],SHOWN=40,ARCNEXT=0;
 async function loadNews(quiet){
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===tab));
   if(!quiet)$('#feed').innerHTML='<div class="empty">'+T[L].loading+'</div>';
@@ -205,6 +209,15 @@ function relHtml(x){
   const r=related(x,ITEMS);
   return r.length?`<div style="margin-top:8px;font-size:.9em"><b>${L==='ur'?'متعلقہ خبریں':'Related'}</b>${r.map(y=>`<div><a href="/s/${encodeURIComponent(y.id)}${L==='ur'?'?l=ur':''}">${esc((y[L]&&y[L].t)||y.en.t)}</a></div>`).join('')}</div>`:'';
 }
+async function searchArchive(from){
+  const j=await api('archive?q='+encodeURIComponent($('#q').value.trim())+'&from='+from);
+  if(j.error)return;
+  const have=new Set(ITEMS.map(x=>x.id)),add=j.items.filter(x=>!have.has(x.id));
+  ITEMS=ITEMS.concat(add.map(x=>Object.assign(x,{arc:true})));
+  ARCNEXT=j.next;SHOWN+=add.length;renderFeed();
+  if(!add.length&&!j.next)alertArc();
+}
+function alertArc(){const b=$('#arc');if(b){b.disabled=true;b.textContent=L==='ur'?'آرکائیو میں مزید نہیں':'Nothing more in the archive'}}
 function renderFeed(){
   $('#feed').classList.toggle('grid',tab!=='sites');
   if(tab==='sites')return renderSites();
@@ -216,7 +229,7 @@ function renderFeed(){
   // a search looks through every story, in both languages
   const norm=t=>(t||'').toLowerCase().replace(/[ي]/g,'ی').replace(/ك/g,'ک').replace(/[\u064B-\u0652]/g,'');
   const q=norm($('#q').value).split(/\s+/).filter(Boolean);
-  const list=ITEMS.filter(x=>{if(q.length){const h=norm([x.src,x.en&&x.en.t,x.en&&x.en.s,x.ur&&x.ur.t,x.ur&&x.ur.s].join(' '));return q.every(w=>h.includes(w))}if(x.own)return true;const v=x[L];if(!v||!v.t)return false;if(L==='ur'&&!(ur(v.t)&&(!v.s||ur(v.s))))return false;return !!v.s});
+  const list=ITEMS.filter(x=>{if(q.length){const h=norm([x.src,x.en&&x.en.t,x.en&&x.en.s,x.ur&&x.ur.t,x.ur&&x.ur.s].join(' '));return q.every(w=>h.includes(w))}if(x.arc)return false;if(x.own)return true;const v=x[L];if(!v||!v.t)return false;if(L==='ur'&&!(ur(v.t)&&(!v.s||ur(v.s))))return false;return !!v.s});
   if(!list.length){$('#feed').innerHTML='<div class="empty">'+(q.length?(L==='ur'?'کوئی خبر نہیں ملی':'No matching news'):T[L].empty)+'</div>';return}
   $('#feed').innerHTML=list.slice(0,SHOWN).map((x,i)=>{
     const a=x[L]||{},b=x[L==='ur'?'en':'ur']||{},d={t:a.t||b.t,s:a.s||b.s};
