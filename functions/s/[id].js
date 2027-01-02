@@ -3,6 +3,17 @@
 import { prune, DEF, getNews } from '../api/[[path]].js';
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+// related stories: at least two shared headline keywords, rarer words count more
+const STOP = new Set('this that with from after over into about says said will have has been their amid more than what when where were they news today year pakistan pakistani کے لیے کرنے میں اور سے پاکستان پاکستانی خبر بعد ساتھ گیا گئی ہوئے'.split(' '));
+const keys = x => new Set(((((x.en && x.en.t) || '') + ' ' + ((x.ur && x.ur.t) || '')).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w)));
+function related(x, all) {
+  const freq = new Map(), sets = all.map(y => { const k = keys(y); k.forEach(w => freq.set(w, (freq.get(w) || 0) + 1)); return [y, k]; });
+  const mine = keys(x);
+  return sets.filter(([y]) => y.id !== x.id && !y.hide).map(([y, k]) => {
+    const both = [...mine].filter(w => k.has(w));
+    return [y, both.length >= 2 ? both.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
+  }).filter(p => p[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(p => p[0]);
+}
 // web addresses inside story text become tappable (the text is escaped first)
 const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&quot;|&lt;|&gt;)[^\s])+|(?:[a-z0-9-]+\.)+(?:com|pk|org|net|edu|gov)(?![\w.-]*@)(?:\/(?:(?!&quot;|&lt;|&gt;)[^\s])*)?)/gi, (m, pre, u) => {
   const tail = (u.match(/[.,:!?)\]۔،]+$/) || [''])[0];
@@ -13,7 +24,7 @@ const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&
 export async function onRequestGet({ request, env, params }) {
   const url = new URL(request.url);
   const cfg = (await env.NEWS.get('cfg', 'json')) || DEF;
-  const x = prune(await getNews(env), cfg).find(n => n.id === params.id && !n.hide);
+  const all = prune(await getNews(env), cfg), x = all.find(n => n.id === params.id && !n.hide);
   const ur = url.searchParams.get('l') === 'ur';
   const site = (ur ? cfg.settings.siteNameUr : cfg.settings.siteName) || 'True and Solid News';
   const headers = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'public, max-age=300' };
@@ -44,6 +55,6 @@ ${img ? `<img src="${esc(img)}" alt="" referrerpolicy="no-referrer">` : ''}<p>${
 ${x.own ? '' : `<p><small>${ur ? 'یہ خلاصہ مصنوعی ذہانت سے تیار کیا گیا ہو سکتا ہے۔' : 'This summary may be AI-generated.'}</small></p>`}
 ${link ? `<p><a href="${esc(link)}" rel="noopener">${ur ? 'مکمل خبر پڑھیں' : 'Read full story at the source'}</a></p>` : ''}
 <p><a href="https://wa.me/?text=${encodeURIComponent(d.t + '\n' + self)}" rel="noopener" style="display:inline-block;background:#0b5d3b;color:#fff;padding:8px 18px;border-radius:4px;text-decoration:none">${ur ? 'واٹس ایپ پر شیئر کریں' : 'Share on WhatsApp'}</a></p>
-<p><a href="${esc(base + (ur ? '' : '?l=ur'))}">${ur ? 'English' : 'اردو'}</a></p></article>`;
+<p><a href="${esc(base + (ur ? '' : '?l=ur'))}">${ur ? 'English' : 'اردو'}</a></p></article>${(r => r.length ? `<h3>${ur ? 'متعلقہ خبریں' : 'Related stories'}</h3>` + r.map(y => `<p><a href="/s/${encodeURIComponent(y.id)}${ur ? '?l=ur' : ''}">${esc((ur && y.ur && y.ur.t) || y.en.t)}</a></p>`).join('') : '')(related(x, all))}`;
   return new Response(page(head, body), { headers });
 }

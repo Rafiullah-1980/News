@@ -138,6 +138,17 @@ ur:{sites:'ویب سائٹس',latest:'تازہ ترین',country:'ملکی',inte
 };
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// related stories: at least two shared headline keywords, rarer words count more
+const STOP = new Set('this that with from after over into about says said will have has been their amid more than what when where were they news today year pakistan pakistani کے لیے کرنے میں اور سے پاکستان پاکستانی خبر بعد ساتھ گیا گئی ہوئے'.split(' '));
+const keys = x => new Set(((((x.en && x.en.t) || '') + ' ' + ((x.ur && x.ur.t) || '')).toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []).filter(w => !STOP.has(w)));
+function related(x, all) {
+  const freq = new Map(), sets = all.map(y => { const k = keys(y); k.forEach(w => freq.set(w, (freq.get(w) || 0) + 1)); return [y, k]; });
+  const mine = keys(x);
+  return sets.filter(([y]) => y.id !== x.id && !y.hide).map(([y, k]) => {
+    const both = [...mine].filter(w => k.has(w));
+    return [y, both.length >= 2 ? both.reduce((n, w) => n + 1 / freq.get(w), 0) : 0];
+  }).filter(p => p[1]).sort((a, b) => b[1] - a[1]).slice(0, 3).map(p => p[0]);
+}
 // web addresses inside story text become tappable (the text is escaped first)
 const linkify = s => esc(s).replace(/(^|[^\w@\/.-])((?:https?:\/\/|www\.)(?:(?!&quot;|&lt;|&gt;)[^\s])+|(?:[a-z0-9-]+\.)+(?:com|pk|org|net|edu|gov)(?![\w.-]*@)(?:\/(?:(?!&quot;|&lt;|&gt;)[^\s])*)?)/gi, (m, pre, u) => {
   const tail = (u.match(/[.,:!?)\]۔،]+$/) || [''])[0];
@@ -190,6 +201,10 @@ function renderSites(){
   const l=(CFG.links||[]).filter(x=>(x.title+' '+x.url).toLowerCase().includes(q));
   $('#feed').innerHTML=l.length?'<div class="sites">'+l.map(x=>{let h='';try{h=new URL(x.url).hostname}catch(e){}return `<a href="${esc(safeUrl(x.url))}" target="_blank" rel="noopener"><img src="https://www.google.com/s2/favicons?sz=64&domain=${esc(h)}" alt="" onerror="this.remove()"><b>${esc(x.title)}</b><small>${esc(h.replace('www.',''))}</small></a>`}).join('')+'</div>':'<div class="empty">'+(L==='ur'?'کوئی ویب سائٹ نہیں':'No websites yet. Add them under Useful links in Admin.')+'</div>';
 }
+function relHtml(x){
+  const r=related(x,ITEMS);
+  return r.length?`<div style="margin-top:8px;font-size:.9em"><b>${L==='ur'?'متعلقہ خبریں':'Related'}</b>${r.map(y=>`<div><a href="/s/${encodeURIComponent(y.id)}${L==='ur'?'?l=ur':''}">${esc((y[L]&&y[L].t)||y.en.t)}</a></div>`).join('')}</div>`:'';
+}
 function renderFeed(){
   $('#feed').classList.toggle('grid',tab!=='sites');
   if(tab==='sites')return renderSites();
@@ -206,7 +221,7 @@ function renderFeed(){
   $('#feed').innerHTML=list.slice(0,SHOWN).map((x,i)=>{
     const a=x[L]||{},b=x[L==='ur'?'en':'ur']||{},d={t:a.t||b.t,s:a.s||b.s};
     const adm=ISADM?`<div class="adm"><button class="${x.pin?'on':''}" title="${x.pin?'Unpin':'Pin to top'}" onclick="flagNews('${x.id}','pin',${!x.pin})">📌</button><button class="${x.hide?'on':''}" title="${x.hide?'Show on site':'Hide from site'}" onclick="flagNews('${x.id}','hide',${!x.hide})">${x.hide?'🚫':'👁'}</button><button class="del" title="Delete" onclick="delNews('${x.id}')">✕</button></div>`:'';
-    let h=`<article class="item${x.hide?' hid':''}">${adm}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}${x.pin?' · 📌':''}${x.hide?' · hidden':''}</div><h3><a href="/s/${esc(x.id)}${L==='ur'?'?l=ur':''}" style="text-decoration:none">${esc(d.t)}</a></h3>${d.s?`<div class="sumbox"><p class="sum clamp">${linkify(d.s)}</p><button class="tg" hidden onclick="tgSum(this)">${T[L].more}</button></div>`:''}${x.link?`<a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a>`:''}${x.crit?`<details class="crit"><summary>⚖ ${T[L].crit}</summary><p>${esc(x.crit[L]||x.crit.en)}</p><small>${T[L].disc}</small></details>`:''}${ISADM?`<button onclick="genCrit('${x.id}',this)">${x.crit?'↻ ':''}${T[L].gen}</button>`:''}</article>`;
+    let h=`<article class="item${x.hide?' hid':''}">${adm}${x.img?`<img class="pic" src="${esc(safeUrl(x.img))}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">`:''}<div class="meta"><b>${esc(x.src)}</b> · ${ago(x.ts)}${x.pin?' · 📌':''}${x.hide?' · hidden':''}</div><h3><a href="/s/${esc(x.id)}${L==='ur'?'?l=ur':''}" style="text-decoration:none">${esc(d.t)}</a></h3>${d.s?`<div class="sumbox"><p class="sum clamp">${linkify(d.s)}</p><button class="tg" hidden onclick="tgSum(this)">${T[L].more}</button></div>`:''}${x.link?`<a class="more" href="${esc(safeUrl(x.link))}" target="_blank" rel="noopener">${T[L].read}</a>`:''}${x.crit?`<details class="crit"><summary>⚖ ${T[L].crit}</summary><p>${esc(x.crit[L]||x.crit.en)}</p><small>${T[L].disc}</small></details>`:''}${ISADM?`<button onclick="genCrit('${x.id}',this)">${x.crit?'↻ ':''}${T[L].gen}</button>`:''}${relHtml(x)}</article>`;
     if(ads.length>1&&(i+1)%4===0)h+=adHtml(ads[1+(k++%(ads.length-1))]);
     return h;
   }).join('')+(list.length>SHOWN?`<div class="bar"><button onclick="SHOWN+=40;renderFeed()">${L==='ur'?'مزید خبریں':'Show more stories'} (${list.length-SHOWN})</button></div>`:'');
